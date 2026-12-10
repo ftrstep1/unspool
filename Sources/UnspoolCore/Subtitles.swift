@@ -43,6 +43,9 @@ public enum ModelStore {
 
     public static func isInstalled(_ model: SpeechModel) -> Bool {
         let p = path(model)
+        if model == .largeV3, ProcessInfo.processInfo.environment["UNSPOOL_WHISPER_MODEL"] != nil {
+            return FileManager.default.fileExists(atPath: p.path)
+        }
         guard let size = try? p.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return false }
         return Int64(size) > model.approximateBytes / 2
     }
