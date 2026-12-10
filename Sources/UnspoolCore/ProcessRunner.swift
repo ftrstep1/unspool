@@ -24,10 +24,53 @@ public struct FFmpegTools: Sendable {
             let ffmpeg = dir.appendingPathComponent("ffmpeg")
             let ffprobe = dir.appendingPathComponent("ffprobe")
             if fm.isExecutableFile(atPath: ffmpeg.path), fm.isExecutableFile(atPath: ffprobe.path) {
-                return FFmpegTools(ffmpeg: ffmpeg, ffprobe: ffprobe)
+                return FFmpegTools(ffmpeg: ffmpeg, ffprobe: ffprobe).unquarantined()
             }
         }
         return nil
+    }
+}
+
+extension FFmpegTools {
+    /// Apps downloaded from the internet carry a quarantine flag, and macOS can refuse to run
+    /// command-line tools inside them that are flagged. Clear the flag on the bundled tools; if the
+    /// app's folder is read-only (e.g. run straight from Downloads), use a cleaned copy in
+    /// ~/Library/Application Support/Unspool instead.
+    func unquarantined() -> FFmpegTools {
+        #if canImport(Darwin)
+        let tools = [ffmpeg, ffprobe]
+        guard tools.contains(where: { Diagnostics.quarantine($0) != nil }) else { return self }
+        var cleared = true
+        for t in tools where Diagnostics.quarantine(t) != nil {
+            if removexattr(t.path, "com.apple.quarantine", 0) != 0 { cleared = false }
+        }
+        if cleared {
+            Diagnostics.shared.record("Cleared the download quarantine flag on the bundled ffmpeg")
+            return self
+        }
+        let fm = FileManager.default
+        guard let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return self }
+        let dir = support.appendingPathComponent("Unspool/bin")
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            var copies: [URL] = []
+            for t in tools {
+                let dest = dir.appendingPathComponent(t.lastPathComponent)
+                try? fm.removeItem(at: dest)
+                try fm.copyItem(at: t, to: dest)
+                removexattr(dest.path, "com.apple.quarantine", 0)
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dest.path)
+                copies.append(dest)
+            }
+            Diagnostics.shared.record("Using a quarantine-free copy of ffmpeg", dir.path)
+            return FFmpegTools(ffmpeg: copies[0], ffprobe: copies[1])
+        } catch {
+            Diagnostics.shared.record("Couldn’t make a quarantine-free copy of ffmpeg", error.localizedDescription)
+            return self
+        }
+        #else
+        return self
+        #endif
     }
 }
 
@@ -35,9 +78,13 @@ public struct ProcessFailure: LocalizedError {
     public var tool: String
     public var status: Int32
     public var log: String
+    public var killedBySignal = false
 
     public var errorDescription: String? {
         let lines = log.split(separator: "\n").suffix(6).joined(separator: "\n")
+        if killedBySignal {
+            return "\(tool) was stopped by macOS (signal \(status)). If this keeps happening, use Copy Diagnostics.\n\(lines)"
+        }
         return "\(tool) stopped with an error (code \(status)).\n\(lines)"
     }
 }
@@ -59,6 +106,7 @@ public enum ProcessRunner {
         public var status: Int32
         public var stdout: Data
         public var stderr: String
+        public var killedBySignal: Bool
     }
 
     /// Runs a tool, optionally feeding a title stream into its standard input.
@@ -86,9 +134,20 @@ public enum ProcessRunner {
 
         let stop = StopFlag()
         let outBox = DataBox(), errBox = DataBox()
+        let fedBox = CountBox()
         let group = DispatchGroup()
 
-        try process.run()
+        let name = executable.lastPathComponent
+        let hasInput = input != nil
+        let commandLine = ([executable.path] + arguments).map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " ")
+        Diagnostics.shared.record("Running \(name)", commandLine)
+        let started = Date()
+        do {
+            try process.run()
+        } catch {
+            Diagnostics.shared.record("\(name) failed to launch", error.localizedDescription)
+            throw error
+        }
         // Drop the parent's copies of the child's pipe ends so EOF/EPIPE arrive when the child exits.
         try? outPipe.fileHandleForWriting.close()
         try? errPipe.fileHandleForWriting.close()
@@ -119,6 +178,7 @@ public enum ProcessRunner {
                     if let inputLimit, sent >= inputLimit { break }
                 }
                 progress?(sent)
+                fedBox.value = sent
                 try? writer.close()
                 group.leave()
             }
@@ -131,7 +191,13 @@ public enum ProcessRunner {
                     stop.stop()
                     group.wait()
                     let err = String(decoding: errBox.data, as: UTF8.self)
-                    cont.resume(returning: Result(status: process.terminationStatus, stdout: outBox.data, stderr: err))
+                    let signalled = process.terminationReason == .uncaughtSignal
+                    let how = signalled ? "killed by signal \(process.terminationStatus)" : "exit code \(process.terminationStatus)"
+                    var body = "\(how), \(String(format: "%.1f", Date().timeIntervalSince(started))) s"
+                    if hasInput { body += ", fed \(fedBox.value) bytes" }
+                    if !err.isEmpty { body += "\nstderr:\n" + err }
+                    Diagnostics.shared.record("\(name) finished", body)
+                    cont.resume(returning: Result(status: process.terminationStatus, stdout: outBox.data, stderr: err, killedBySignal: signalled))
                 }
             }
         } onCancel: {
@@ -139,6 +205,10 @@ public enum ProcessRunner {
             if process.isRunning { process.terminate() }
         }
     }
+}
+
+final class CountBox: @unchecked Sendable {
+    var value: Int64 = 0
 }
 
 final class UncheckedBox<T>: @unchecked Sendable {

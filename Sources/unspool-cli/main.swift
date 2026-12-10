@@ -9,12 +9,15 @@ import UnspoolCore
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
+    if CommandLine.arguments.contains("--diagnostics") {
+        print(Diagnostics.report(disc: nil, tools: FFmpegTools.locate(), outputFolder: nil))
+    }
     exit(1)
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
 guard let path = args.first, !path.hasPrefix("-") else {
-    fail("usage: unspool-cli <VIDEO_TS folder> [--main | --title N] [output.mkv|output.mp4] [--hevc] [--hw] [--no-subs] [--quality high|balanced|small] [--deinterlace auto|always|off]")
+    fail("usage: unspool-cli <VIDEO_TS folder> [--main | --title N] [output.mkv|output.mp4] [--hevc] [--hw] [--no-subs] [--quality high|balanced|small] [--deinterlace auto|always|off] [--diagnostics]")
 }
 args.removeFirst()
 
@@ -34,6 +37,7 @@ func describe(_ t: DVDTitle) -> String {
     return parts.joined(separator: " · ")
 }
 
+var printDiagnostics = false
 var titleNumber: Int?
 var output: String?
 var options = ConversionOptions()
@@ -46,6 +50,7 @@ while i < args.count {
         i += 1
         guard i < args.count, let n = Int(args[i]) else { fail("--title needs a number") }
         titleNumber = n
+    case "--diagnostics": printDiagnostics = true
     case "--hevc": options.format = .mp4HEVC
     case "--hw": options.hardwareEncoder = true
     case "--no-subs": options.includeSubtitles = false
@@ -87,6 +92,9 @@ do {
         }
     }
     print(String(format: "\nDone in %.0fs → %@", Date().timeIntervalSince(started), outURL.path))
+    if printDiagnostics {
+        print(Diagnostics.report(disc: disc, tools: tools, outputFolder: outURL.deletingLastPathComponent()))
+    }
 } catch {
     fail("\n" + error.localizedDescription)
 }

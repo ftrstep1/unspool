@@ -96,7 +96,15 @@ public struct Converter {
         stage: @escaping @Sendable (ConversionStage) -> Void
     ) async throws {
         stage(.analyzing)
-        let streams = try await probe(title: title, disc: disc)
+        Diagnostics.shared.record("Converting title \(title.number) → \(output.path)",
+                                  "options: \(options.format.rawValue), quality \(options.quality.rawValue), deinterlace \(options.deinterlace.rawValue), hardware \(options.hardwareEncoder), subtitles \(options.includeSubtitles)")
+        let streams: [ProbedStream]
+        do {
+            streams = try await probe(title: title, disc: disc)
+        } catch {
+            Diagnostics.shared.record("Title \(title.number) failed while analyzing", String(describing: error))
+            throw error
+        }
         guard let video = streams.first(where: { $0.type == "video" }) else {
             throw DVDError.badIFO("no video stream was found in title \(title.number)")
         }
@@ -122,13 +130,14 @@ public struct Converter {
             }
             try Task.checkCancellation()
             guard result.status == 0 else {
-                throw ProcessFailure(tool: "ffmpeg", status: result.status, log: result.stderr)
+                throw ProcessFailure(tool: "ffmpeg", status: result.status, log: result.stderr, killedBySignal: result.killedBySignal)
             }
             try? FileManager.default.removeItem(at: output)
             try FileManager.default.moveItem(at: partial, to: output)
             stage(.converting(fraction: 1))
         } catch {
             try? FileManager.default.removeItem(at: partial)
+            Diagnostics.shared.record("Title \(title.number) failed", String(describing: error))
             throw error
         }
     }
@@ -140,9 +149,12 @@ public struct Converter {
         let result = try await ProcessRunner.run(tools.ffprobe, args, input: stream, inputLimit: Self.probeBytes)
         try Task.checkCancellation()
         guard result.status == 0 else {
-            throw ProcessFailure(tool: "ffprobe", status: result.status, log: result.stderr)
+            throw ProcessFailure(tool: "ffprobe", status: result.status, log: result.stderr, killedBySignal: result.killedBySignal)
         }
-        return Self.parseProbe(result.stdout)
+        let streams = Self.parseProbe(result.stdout)
+        Diagnostics.shared.record("Streams found in title \(title.number)",
+            streams.map { "0x\(String($0.id, radix: 16)) \($0.type) \($0.codec)\($0.channels.map { " \($0)ch" } ?? "")" }.joined(separator: "\n"))
+        return streams
     }
 
     static func parseProbe(_ json: Data) -> [ProbedStream] {

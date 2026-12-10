@@ -153,6 +153,7 @@ public enum DVDScanner {
         }
 
         titles.removeAll { $0.totalBytes == 0 }
+        Diagnostics.shared.record("Opened \(videoTSURL.path)", "\(titles.count) titles; warnings: \(warnings.isEmpty ? "none" : warnings.joined(separator: " | "))")
         guard !titles.isEmpty else { throw DVDError.noTitles }
         return DVDDisc(name: discName, videoTSURL: videoTSURL, titles: titles, warnings: warnings)
     }

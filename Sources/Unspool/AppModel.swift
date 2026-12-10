@@ -47,6 +47,8 @@ final class AppModel {
     }
 
     private var conversionTask: Task<Void, Never>?
+    var toast: String?
+    var isCollectingDiagnostics = false
 
     init() {
         if let data = UserDefaults.standard.data(forKey: "options"),
@@ -87,6 +89,7 @@ final class AppModel {
                 NSDocumentController.shared.noteNewRecentDocumentURL(url)
             case .failure(let error):
                 self.loadError = error.localizedDescription
+                Diagnostics.shared.record("Couldn’t open \(url.path)", String(describing: error))
             }
         }
     }
@@ -194,6 +197,40 @@ final class AppModel {
             NSWorkspace.shared.open(outputFolder)
         } else {
             NSWorkspace.shared.activateFileViewerSelecting(done)
+        }
+    }
+
+    // MARK: - Diagnostics
+
+    /// Copies a full plain-text report (environment, disc structure, every ffmpeg command and its
+    /// error output) to the clipboard, ready to paste into a chat or email.
+    func copyDiagnostics() {
+        guard !isCollectingDiagnostics else { return }
+        isCollectingDiagnostics = true
+        let disc = self.disc, tools = self.tools, folder = self.outputFolder
+        var extra: [String] = []
+        extra.append("Selected titles: \(selected.sorted().map(String.init).joined(separator: ", "))")
+        extra.append("Options: \(options.format.rawValue), quality \(options.quality.rawValue), deinterlace \(options.deinterlace.rawValue), hardware \(options.hardwareEncoder), subtitles \(options.includeSubtitles)")
+        for job in jobs.values.sorted(by: { $0.titleNumber < $1.titleNumber }) {
+            extra.append("Job title \(job.titleNumber) → \(job.output.lastPathComponent): \(job.state)")
+        }
+        if let loadError { extra.append("Last open error: \(loadError)") }
+        Task {
+            let report = await Task.detached {
+                Diagnostics.report(disc: disc, tools: tools, outputFolder: folder, extra: extra)
+            }.value
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(report, forType: .string)
+            isCollectingDiagnostics = false
+            showToast("Diagnostics copied. Paste them into the chat with ⌘V.")
+        }
+    }
+
+    func showToast(_ text: String) {
+        toast = text
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            if toast == text { toast = nil }
         }
     }
 

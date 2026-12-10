@@ -37,6 +37,10 @@ cd unspool
 
 You can also open `Package.swift` in Xcode to edit and run the app there. When run that way it uses ffmpeg from Homebrew (`brew install ffmpeg`) or from the folder in the `UNSPOOL_FFMPEG_DIR` environment variable.
 
+## When something goes wrong
+
+Click **Copy Diagnostics** (top right of the window, or Help → Copy Diagnostics, ⇧⌘D) and paste the result into a chat or email. It contains the app and macOS version, where ffmpeg is and whether macOS is blocking it, the disc's file list and structure, and every ffmpeg command Unspool ran with its full error output. It contains no video, just file names and paths. A failed title also offers the same button when you click **Failed**.
+
 ## Command line
 
 The app includes a command-line version:
@@ -48,7 +52,7 @@ $CLI ~/Movies/Wedding/VIDEO_TS --main Wedding.mkv
 $CLI ~/Movies/Wedding/VIDEO_TS --title 3 Speech.mp4 --hevc --quality high
 ```
 
-Options: `--main`, `--title N`, `--hevc`, `--hw` (hardware encoder), `--no-subs`, `--quality high|balanced|small`, `--deinterlace auto|always|off`. The output's extension (`.mkv` or `.mp4`) picks the format.
+Options: `--main`, `--title N`, `--diagnostics` (print the diagnostics report), `--hevc`, `--hw` (hardware encoder), `--no-subs`, `--quality high|balanced|small`, `--deinterlace auto|always|off`. The output's extension (`.mkv` or `.mp4`) picks the format.
 
 ## How it works
 

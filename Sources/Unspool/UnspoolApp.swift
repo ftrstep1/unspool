@@ -18,6 +18,10 @@ struct UnspoolApp: App {
                 Button("Open VIDEO_TS…") { AppModel.shared.chooseFolder() }
                     .keyboardShortcut("o")
             }
+            CommandGroup(replacing: .help) {
+                Button("Copy Diagnostics") { AppModel.shared.copyDiagnostics() }
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
+            }
         }
     }
 }

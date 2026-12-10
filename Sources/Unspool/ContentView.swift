@@ -23,6 +23,22 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             if model.tools == nil { MissingFFmpegBanner() }
         }
+        .overlay(alignment: .bottom) {
+            if let toast = model.toast {
+                Label(toast, systemImage: "checkmark.circle.fill")
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(.regularMaterial, in: Capsule())
+                    .shadow(radius: 6, y: 2)
+                    .padding(.bottom, 80)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: model.toast)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                DiagnosticsButton()
+            }
+        }
     }
 }
 
@@ -68,6 +84,21 @@ struct DropZone: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct DiagnosticsButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button {
+            model.copyDiagnostics()
+        } label: {
+            Label(model.isCollectingDiagnostics ? "Collecting…" : "Copy Diagnostics", systemImage: "stethoscope")
+                .labelStyle(.titleAndIcon)
+        }
+        .disabled(model.isCollectingDiagnostics)
+        .help("Copy a report of what Unspool did and what went wrong, to paste into a chat")
     }
 }
 
@@ -179,7 +210,7 @@ struct TitleRow: View {
             }
             Spacer(minLength: 8)
             if let job = model.jobs[title.number] {
-                JobStatusView(job: job).frame(width: 190, alignment: .trailing)
+                JobStatusView(job: job).frame(width: 230, alignment: .trailing)
             } else {
                 Text(title.formattedDuration)
                     .font(.body.monospacedDigit())
@@ -231,14 +262,18 @@ struct JobStatusView: View {
             .buttonStyle(.plain)
             .help("Show \(job.output.lastPathComponent) in Finder")
         case .failed(let message):
-            Label("Failed", systemImage: "xmark.octagon.fill")
+            Label("Failed (click for details)", systemImage: "xmark.octagon.fill")
                 .foregroundStyle(.red)
                 .help(message)
                 .onTapGesture {
                     let alert = NSAlert()
                     alert.messageText = "Title \(job.titleNumber) couldn’t be converted"
                     alert.informativeText = message
-                    alert.runModal()
+                    alert.addButton(withTitle: "Copy Diagnostics")
+                    alert.addButton(withTitle: "Close")
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        AppModel.shared.copyDiagnostics()
+                    }
                 }
         case .cancelled:
             Text("Cancelled").foregroundStyle(.secondary)

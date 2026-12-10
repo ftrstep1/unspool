@@ -39,4 +39,13 @@ check "$WORK/extra-sw.mp4" "-show_entries stream=codec_name -select_streams V" "
 check "$WORK/extra-sw.mp4" "-show_entries stream=codec_name -select_streams a" "aac"
 check "$WORK/extra-sw.mp4" "-show_entries stream=display_aspect_ratio -select_streams v" "4:3"
 
+echo "==> Quarantined ffmpeg + diagnostics report"
+for t in ffmpeg ffprobe; do xattr -w com.apple.quarantine "0081;00000000;Safari;" "$BIN/$t"; done
+"$BIN/unspool-cli" "$DVD" --title 2 "$WORK/q.mkv" --diagnostics > "$WORK/report.txt"
+cat "$WORK/report.txt"
+grep -q "=== Unspool diagnostics ===" "$WORK/report.txt" || { echo "FAIL: no report"; exit 1; }
+grep -q "ffmpeg finished" "$WORK/report.txt" || { echo "FAIL: report has no ffmpeg run"; exit 1; }
+if xattr -p com.apple.quarantine "$BIN/ffmpeg" 2>/dev/null; then echo "FAIL: quarantine flag not cleared"; exit 1; fi
+echo "ok   quarantine cleared and report generated"
+
 echo "All end-to-end checks passed."
