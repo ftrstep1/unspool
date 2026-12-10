@@ -127,4 +127,40 @@ final class UnspoolCoreTests: XCTestCase {
         XCTAssertEqual(r?.text, "Where are you going?")
         XCTAssertNil(SubtitleEngine.parseSegmentLine("whisper_print_timings: total time"))
     }
+
+    func testBluRayPlaylistParsing() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "Fixtures", withExtension: nil))
+            .appendingPathComponent("BDMV/00000.mpls")
+        let parsed = try BluRayScanner.parseMPLS(ByteBuffer(try Data(contentsOf: url), name: "00000.mpls"))
+        XCTAssertEqual(parsed.clipNames, ["00001", "00002"])
+        XCTAssertEqual(parsed.duration, 20, accuracy: 0.01)
+        XCTAssertEqual(parsed.chapters.count, 3)
+        XCTAssertEqual(parsed.chapters[1], 6, accuracy: 0.01)
+        XCTAssertEqual(parsed.chapters[2], 12, accuracy: 0.01)
+        XCTAssertEqual(parsed.languages[0x1100], "eng")
+        XCTAssertEqual(parsed.languages[0x1101], "fra")
+        XCTAssertFalse(parsed.multiAngle)
+    }
+
+    func testBluRayArgumentsUseConcatAndChapters() {
+        let tools = FFmpegTools(ffmpeg: URL(fileURLWithPath: "/bin/ffmpeg"), ffprobe: URL(fileURLWithPath: "/bin/ffprobe"))
+        var info = MediaInfo(url: URL(fileURLWithPath: "/tmp/BDMV/STREAM/00001.m2ts"), duration: 20, formatName: "mpegts", streams: [
+            MediaStream(index: 0, type: "video", codec: "h264", channels: nil, language: nil, isAttachedPicture: false, pid: 0x1011),
+            MediaStream(index: 1, type: "audio", codec: "pcm_bluray", channels: 6, language: "eng", isAttachedPicture: false, pid: 0x1100),
+            MediaStream(index: 2, type: "subtitle", codec: "hdmv_pgs_subtitle", channels: nil, language: "eng", isAttachedPicture: false, pid: 0x1200),
+        ])
+        info.inputArgs = ["-i", "concat:a.m2ts|b.m2ts"]
+        info.chapters = [0, 6, 12]
+        let mkv = MediaConverter(tools: tools, options: ConversionOptions()).arguments(info, output: URL(fileURLWithPath: "/tmp/o.mkv"))
+        XCTAssertTrue(mkv.contains("concat:a.m2ts|b.m2ts"))
+        XCTAssertTrue(mkv.contains("ffmetadata"))
+        XCTAssertEqual(mkv[mkv.firstIndex(of: "-map_chapters")! + 1], "1")
+        XCTAssertEqual(mkv[mkv.firstIndex(of: "-c:a:0")! + 1], "flac")
+        XCTAssertTrue(mkv.contains("0:2"), "PGS subtitles are kept in MKV")
+        var mp4Options = ConversionOptions()
+        mp4Options.format = .mp4H264
+        let mp4 = MediaConverter(tools: tools, options: mp4Options).arguments(info, output: URL(fileURLWithPath: "/tmp/o.mp4"))
+        XCTAssertFalse(mp4.contains("0:2"), "picture subtitles can't go in MP4")
+        XCTAssertTrue(mp4.contains("language=eng"))
+    }
 }

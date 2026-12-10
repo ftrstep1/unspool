@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="1.5"
+VERSION="1.6"
 # Build number = time of the current commit (UTC), so every machine building the same commit
 # gets the same number and the in-app updater can compare versions.
 BUILD="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M 2>/dev/null || true)"

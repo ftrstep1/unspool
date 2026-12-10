@@ -38,6 +38,19 @@ struct FileItem: Identifiable, Equatable {
     var problem: String?
     var output: URL?
     var state: JobState = .waiting
+    /// Unchecked items stay in the list but aren't converted (extra Blu-ray playlists).
+    var included = true
+    /// Set when the item is a Blu-ray playlist rather than a file.
+    var playlist: BluRayPlaylist?
+    var discName: String?
+    var isMainPlaylist = false
+
+    var displayName: String {
+        guard let playlist, let discName else { return url.lastPathComponent }
+        return isMainPlaylist ? "\(discName) (main movie)" : "\(discName) – playlist \(playlist.number)"
+    }
+
+    var isConvertible: Bool { info != nil && included }
 }
 
 struct Job: Identifiable, Equatable {
@@ -122,11 +135,52 @@ final class AppModel {
     /// Drops and Open: a folder is treated as a DVD, video files are queued for conversion.
     func open(_ urls: [URL]) {
         guard !isConverting else { return }
+        // Blu-ray / AVCHD folders (BDMV), checked before anything else since their clips are .m2ts videos.
+        if let root = urls.lazy.compactMap({ self.bluRayRoot($0) }).first {
+            openBluRay(root)
+            return
+        }
         let videos = urls.filter { MediaFiles.isVideoFile($0) }
         if !videos.isEmpty {
             addFiles(videos)
         } else if let first = urls.first {
             load(first)
+        }
+    }
+
+    private func bluRayRoot(_ url: URL) -> URL? {
+        var isDir: ObjCBool = false
+        FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        let bdExtensions: Set<String> = ["m2ts", "mts", "mpls", "mpl", "bdmv", "clpi", "cpi"]
+        guard isDir.boolValue || bdExtensions.contains(url.pathExtension.lowercased()) else { return nil }
+        return BluRayScanner.locateRoot(url)
+    }
+
+    func openBluRay(_ root: URL) {
+        disc = nil
+        jobs = [:]
+        loadError = nil
+        isLoading = true
+        Task {
+            let result = await Task.detached { Result { try BluRayScanner.scan(root) } }.value
+            isLoading = false
+            switch result {
+            case .failure(let error):
+                loadError = error.localizedDescription
+                Diagnostics.shared.record("Couldn’t open Blu-ray \(root.path)", String(describing: error))
+            case .success(let bd):
+                NSDocumentController.shared.noteNewRecentDocumentURL(root)
+                files.removeAll { $0.state.isFinished || $0.playlist != nil }
+                for (n, playlist) in bd.playlists.enumerated() {
+                    var item = FileItem(url: root)
+                    item.playlist = playlist
+                    item.discName = bd.name
+                    item.isMainPlaylist = n == 0
+                    item.included = n == 0
+                    files.append(item)
+                }
+                probePending(encrypted: bd.isEncrypted)
+            }
         }
     }
 
@@ -138,18 +192,36 @@ final class AppModel {
         for url in urls where !files.contains(where: { $0.url == url }) {
             files.append(FileItem(url: url))
         }
+        probePending(encrypted: false)
+    }
+
+    private func probePending(encrypted: Bool) {
         guard let tools else { return }
         for item in files where item.info == nil && item.problem == nil {
             let id = item.id, url = item.url
+            let playlist = item.playlist, discName = item.discName ?? "", isMain = item.isMainPlaylist
             Task {
                 do {
-                    let info = try await MediaProbe.probe(url, tools: tools)
+                    let info: MediaInfo
+                    if let playlist {
+                        info = try await playlist.mediaInfo(discName: discName, isMain: isMain, tools: tools)
+                    } else {
+                        info = try await MediaProbe.probe(url, tools: tools)
+                    }
                     if let i = files.firstIndex(where: { $0.id == id }) { files[i].info = info }
                 } catch {
-                    if let i = files.firstIndex(where: { $0.id == id }) { files[i].problem = error.localizedDescription }
+                    let message = encrypted
+                        ? "This Blu-ray still looks encrypted. Make a decrypted backup with MakeMKV first, then open that."
+                        : error.localizedDescription
+                    if let i = files.firstIndex(where: { $0.id == id }) { files[i].problem = message }
                 }
             }
         }
+    }
+
+    func setIncluded(_ id: UUID, _ included: Bool) {
+        guard !isConverting, let i = files.firstIndex(where: { $0.id == id }) else { return }
+        files[i].included = included
     }
 
     func removeFile(_ id: UUID) {
@@ -168,7 +240,7 @@ final class AppModel {
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [.movie, .video, .audiovisualContent, .folder, .mpeg2TransportStream, .avi]
-        panel.message = "Choose a VIDEO_TS folder (or the disc containing one), or video files to convert."
+        panel.message = "Choose a DVD (VIDEO_TS) or Blu-ray (BDMV) folder, or video files to convert."
         panel.prompt = "Open"
         if panel.runModal() == .OK { open(panel.urls) }
     }
@@ -208,16 +280,17 @@ final class AppModel {
 
     var canConvert: Bool {
         if disc != nil { return !selected.isEmpty }
-        return files.contains { $0.info != nil }
+        return files.contains { $0.isConvertible }
     }
 
     var convertCount: Int {
-        disc != nil ? selected.count : files.filter { $0.info != nil }.count
+        disc != nil ? selected.count : files.filter { $0.isConvertible }.count
     }
 
     func fileOutputURL(for item: FileItem, taken: Set<String>) -> URL {
         let ext = options.format.fileExtension
-        let stem = item.url.deletingPathExtension().lastPathComponent
+        let stem = (item.info?.title ?? item.url.deletingPathExtension().lastPathComponent)
+            .replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         var name = "\(stem).\(ext)"
         var n = 2
         func clash(_ name: String) -> Bool {
@@ -239,14 +312,14 @@ final class AppModel {
         for i in files.indices {
             files[i].state = .waiting
             files[i].output = nil
-            guard files[i].info != nil else { continue }
+            guard files[i].isConvertible else { continue }
             let out = fileOutputURL(for: files[i], taken: taken)
             taken.insert(out.lastPathComponent)
             files[i].output = out
         }
         isConverting = true
         let converter = MediaConverter(tools: tools, options: options)
-        let queue = files.filter { $0.info != nil && $0.output != nil }
+        let queue = files.filter { $0.isConvertible && $0.output != nil }
 
         conversionTask = Task {
             let activity = ProcessInfo.processInfo.beginActivity(

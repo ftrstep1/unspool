@@ -4,19 +4,19 @@
 
 A small personal Mac app with two tabs:
 
-- **Convert**: turns a DVD's `VIDEO_TS` folder, or old video files (AVI, MPG, WMV, MOV, FLV…), into a modern MKV or MP4.
+- **Convert**: turns a DVD's `VIDEO_TS` folder, an unencrypted Blu-ray/AVCHD `BDMV` folder (e.g. a MakeMKV backup), or old video files (AVI, MPG, WMV, MOV, FLV…), into a modern MKV or MP4.
 - **Subtitles**: makes English subtitles for any video, whatever language is spoken, entirely on your Mac.
 
 ## Convert
 
-- **Drop a VIDEO_TS folder** (or the folder/disc containing it) on the window or the Dock icon.
+- **Drop a VIDEO_TS or BDMV folder** (or the folder/disc containing it) on the window or the Dock icon. For a Blu-ray, the longest playlist (the main movie) is ticked; tick extras to convert them too.
 - It reads the disc's index, lists every title with its length, chapters, audio and subtitle languages, and **selects the main (longest) title** for you. Tick more titles to convert them too; each becomes its own file.
 - **MKV · Original quality** (default): copies the video and every audio and subtitle track without re-encoding, with chapters, language tags, the correct aspect ratio and the disc's subtitle colours. Fast, about as long as copying the files.
 - **MP4 · H.264 / H.265**: re-encodes for phones and TVs, with deinterlacing (home video is usually interlaced) and an optional hardware encoder. DVD subtitles can't go in MP4, so they're left out.
 
 - **Video files**: drop one or many. MKV keeps the original video and audio as they are (old DivX/Xvid AVIs are repaired on the way); MP4 re-encodes to H.264/H.265.
 
-Made for home-made, unencrypted DVDs. It doesn't decrypt commercial discs.
+Made for home-made, unencrypted DVDs and Blu-ray backups. It doesn't decrypt commercial discs.
 
 ## Subtitles
 

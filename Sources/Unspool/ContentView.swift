@@ -92,9 +92,9 @@ struct DropZone: View {
                     Image(systemName: "film.stack")
                         .font(.system(size: 56, weight: .light))
                         .foregroundStyle(targeted ? Color.accentColor : .secondary)
-                    Text("Drop a DVD or video files here")
+                    Text("Drop a DVD, Blu-ray or video files here")
                         .font(.title2.weight(.semibold))
-                    Text("A VIDEO_TS folder, or old AVI, MPG, WMV, MOV, FLV and other videos to turn into MKV or MP4.")
+                    Text("A VIDEO_TS or BDMV folder (unencrypted), or old AVI, MPG, WMV, MOV, FLV and other videos to turn into MKV or MP4.")
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 24)
@@ -323,8 +323,8 @@ struct FilesView: View {
             HStack(spacing: 12) {
                 Image(systemName: "film.stack.fill").font(.system(size: 28)).foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(model.files.count) video\(model.files.count == 1 ? "" : "s")").font(.title2.weight(.semibold))
-                    Text("Drop more files to add them.").font(.callout).foregroundStyle(.secondary)
+                    Text(model.files.first?.discName ?? "\(model.files.count) video\(model.files.count == 1 ? "" : "s")").font(.title2.weight(.semibold))
+                    Text(model.files.contains { $0.playlist != nil } ? "Blu-ray · tick the playlists to convert. The main movie is ticked." : "Drop more files to add them.").font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Clear") { model.clearFiles() }.disabled(model.isConverting)
@@ -335,13 +335,22 @@ struct FilesView: View {
             List {
                 ForEach(model.files) { item in
                     HStack(spacing: 12) {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path)).resizable().frame(width: 32, height: 32)
+                        if item.playlist != nil {
+                            Toggle("", isOn: Binding(get: { item.included }, set: { model.setIncluded(item.id, $0) }))
+                                .labelsHidden().disabled(model.isConverting)
+                                .help("Convert this playlist")
+                            Image(systemName: item.isMainPlaylist ? "opticaldisc.fill" : "opticaldisc")
+                                .font(.system(size: 24)).foregroundStyle(.tint).frame(width: 32, height: 32)
+                        } else {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path)).resizable().frame(width: 32, height: 32)
+                        }
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(item.url.lastPathComponent).font(.headline).lineLimit(1).truncationMode(.middle)
+                            Text(item.displayName).font(.headline).lineLimit(1).truncationMode(.middle)
                             if let problem = item.problem {
                                 Text(problem).font(.callout).foregroundStyle(.red).lineLimit(2)
                             } else if let info = item.info {
-                                Text("\(info.formattedDuration) · \(info.summary)").font(.callout).foregroundStyle(.secondary)
+                                Text("\(info.formattedDuration) · \(info.summary)\(item.playlist.map { $0.chapterStarts.count > 1 ? " · \($0.chapterStarts.count) chapters" : "" } ?? "")")
+                                    .font(.callout).foregroundStyle(.secondary)
                             } else {
                                 Text("Reading…").font(.callout).foregroundStyle(.secondary)
                             }

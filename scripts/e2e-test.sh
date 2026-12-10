@@ -47,6 +47,29 @@ check "$WORK/old.mkv" "-show_entries stream=codec_name" "mpeg4 mp3"
 "$BIN/unspool-cli" "$WORK/old.avi" "$WORK/old.mp4"
 check "$WORK/old.mp4" "-show_entries stream=codec_name" "h264 aac"
 
+echo "==> Blu-ray (BDMV) folder"
+BD="$("$(dirname "$0")/make-test-bluray.sh" "$BIN/ffmpeg" "$WORK/bd")"
+"$BIN/unspool-cli" "$BD" | tee "$WORK/bd.txt"
+grep -q "^  00000  0:20  2 clip(s)  3 chapters  eng,fra" "$WORK/bd.txt" || { echo "FAIL: main playlist not listed as expected"; exit 1; }
+grep -q "^  00001  0:08" "$WORK/bd.txt" || { echo "FAIL: extra playlist missing"; exit 1; }
+if grep -q "^  0000[23]" "$WORK/bd.txt"; then echo "FAIL: duplicate/short playlists should be hidden"; exit 1; fi
+echo "ok   playlists"
+"$BIN/unspool-cli" "$BD/BDMV" "$WORK/bd.mkv"
+check "$WORK/bd.mkv" "-show_entries stream=codec_name" "h264 ac3 ac3"
+check "$WORK/bd.mkv" "-show_entries stream_tags=language -select_streams a" "eng fra"
+check "$WORK/bd.mkv" "-show_entries chapter=start_time" "0.000000 6.000000 12.000000"
+check "$WORK/bd.mkv" "-show_entries format_tags=title" "Test Movie"
+dur="$("$BIN/ffprobe" -v error -show_entries format=duration -of csv=p=0 "$WORK/bd.mkv")"
+awk -v d="$dur" 'BEGIN { exit !(d > 19.5 && d < 20.5) }' || { echo "FAIL: bd.mkv duration $dur"; exit 1; }
+echo "ok   bd.mkv duration $dur (both clips joined)"
+"$BIN/unspool-cli" "$BD" "$WORK/bd.mp4"
+check "$WORK/bd.mp4" "-show_entries stream=codec_name -select_streams V" "h264"
+check "$WORK/bd.mp4" "-show_entries stream=codec_name -select_streams a" "aac aac"
+check "$WORK/bd.mp4" "-show_entries stream_tags=language -select_streams a" "eng fra"
+check "$WORK/bd.mp4" "-show_entries chapter=start_time" "0.000000 6.000000 12.000000"
+"$BIN/unspool-cli" "$BD" --playlist 00001 "$WORK/bd-extra.mkv"
+check "$WORK/bd-extra.mkv" "-show_entries stream=codec_name" "h264 ac3 ac3"
+
 echo "==> Quarantined ffmpeg + diagnostics report"
 for t in ffmpeg ffprobe; do xattr -w com.apple.quarantine "0081;00000000;Safari;" "$BIN/$t"; done
 "$BIN/unspool-cli" "$DVD" --title 2 "$WORK/q.mkv" --diagnostics > "$WORK/report.txt"

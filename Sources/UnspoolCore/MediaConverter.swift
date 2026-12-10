@@ -19,6 +19,8 @@ public struct MediaStream: Sendable, Hashable {
     public var channels: Int?
     public var language: String?
     public var isAttachedPicture: Bool
+    /// MPEG-TS packet id (Blu-ray streams), from ffprobe's "id" field.
+    public var pid: Int? = nil
 }
 
 public struct MediaInfo: Sendable, Hashable {
@@ -26,6 +28,12 @@ public struct MediaInfo: Sendable, Hashable {
     public var duration: Double
     public var formatName: String
     public var streams: [MediaStream]
+    /// Input arguments when the source isn't a single plain file (e.g. a Blu-ray playlist).
+    public var inputArgs: [String]? = nil
+    /// Chapter start times to write instead of copying the source's chapters.
+    public var chapters: [Double] = []
+    /// Output name (without extension) when it shouldn't come from the file name.
+    public var title: String? = nil
 
     public var video: MediaStream? { streams.first { $0.type == "video" && !$0.isAttachedPicture } }
     public var audio: [MediaStream] { streams.filter { $0.type == "audio" } }
@@ -58,7 +66,12 @@ public enum MediaProbe {
         guard result.status == 0 else {
             throw ProcessFailure(tool: "ffprobe", status: result.status, log: result.stderr, killedBySignal: result.killedBySignal)
         }
-        guard let root = try? JSONSerialization.jsonObject(with: result.stdout) as? [String: Any] else {
+        return try parse(result.stdout, url: url)
+    }
+
+    /// Parses ffprobe's JSON output.
+    static func parse(_ data: Data, url: URL) throws -> MediaInfo {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ProcessFailure(tool: "ffprobe", status: 0, log: "unreadable output")
         }
         let format = root["format"] as? [String: Any] ?? [:]
@@ -67,9 +80,13 @@ public enum MediaProbe {
             guard let index = s["index"] as? Int, let type = s["codec_type"] as? String else { return nil }
             let tags = s["tags"] as? [String: Any]
             let disp = s["disposition"] as? [String: Any]
+            var pid: Int?
+            if let id = s["id"] as? String {
+                pid = id.hasPrefix("0x") ? Int(id.dropFirst(2), radix: 16) : Int(id)
+            }
             return MediaStream(index: index, type: type, codec: s["codec_name"] as? String ?? "",
                                channels: s["channels"] as? Int, language: tags?["language"] as? String,
-                               isAttachedPicture: (disp?["attached_pic"] as? Int ?? 0) == 1)
+                               isAttachedPicture: (disp?["attached_pic"] as? Int ?? 0) == 1, pid: pid)
         }
         guard streams.contains(where: { $0.type == "video" || $0.type == "audio" }) else {
             throw ProcessFailure(tool: "ffprobe", status: 0, log: "\(url.lastPathComponent) has no video or audio")
@@ -119,13 +136,25 @@ public struct MediaConverter {
 
     func arguments(_ info: MediaInfo, output: URL) -> [String] {
         var a = ["-hide_banner", "-nostats", "-loglevel", "error", "-y", "-progress", "pipe:1",
-                 "-fflags", "+genpts", "-i", info.url.path]
+                 "-fflags", "+genpts"] + (info.inputArgs ?? ["-i", info.url.path])
+        var chapterInput = 0
+        if info.chapters.count > 1, let meta = chapterMetadata(info) {
+            a += ["-f", "ffmetadata", "-i", meta.path]
+            chapterInput = 1
+        }
         let reencode = options.format.reencodes
         if let v = info.video { a += ["-map", "0:\(v.index)"] }
         for s in info.audio { a += ["-map", "0:\(s.index)"] }
         let subs = info.subtitles.filter { options.includeSubtitles && (!reencode || textSubtitleCodecs.contains($0.codec)) }
         for s in subs { a += ["-map", "0:\(s.index)"] }
-        a += ["-map_metadata", "0", "-map_chapters", "0"]
+        a += ["-map_metadata", "0", "-map_chapters", "\(chapterInput)"]
+        if let title = info.title { a += ["-metadata", "title=\(title)"] }
+        for (i, s) in info.audio.enumerated() {
+            if let lang = s.language { a += ["-metadata:s:a:\(i)", "language=\(lang)"] }
+        }
+        for (i, s) in subs.enumerated() {
+            if let lang = s.language { a += ["-metadata:s:s:\(i)", "language=\(lang)"] }
+        }
 
         if let v = info.video {
             if reencode {
@@ -160,7 +189,8 @@ public struct MediaConverter {
             if reencode {
                 a += ["-c:a:\(i)", "aac", "-b:a:\(i)", (s.channels ?? 2) > 2 ? "384k" : "192k"]
             } else {
-                a += ["-c:a:\(i)", "copy"]
+                // Blu-ray/DVD LPCM can't go in MKV as-is; FLAC is lossless.
+                a += ["-c:a:\(i)", ["pcm_bluray", "pcm_dvd"].contains(s.codec) ? "flac" : "copy"]
             }
         }
         for (i, s) in subs.enumerated() {
@@ -173,5 +203,18 @@ public struct MediaConverter {
         if reencode { a += ["-movflags", "+faststart"] }
         a += ["-max_muxing_queue_size", "4096", output.path]
         return a
+    }
+
+    /// Writes the chapter list as an ffmetadata file and returns its location.
+    func chapterMetadata(_ info: MediaInfo) -> URL? {
+        var text = ";FFMETADATA1\n"
+        let starts = info.chapters
+        for (i, start) in starts.enumerated() {
+            let end = i + 1 < starts.count ? starts[i + 1] : max(info.duration, start + 1)
+            text += "[CHAPTER]\nTIMEBASE=1/1000\nSTART=\(Int(start * 1000))\nEND=\(Int(end * 1000))\ntitle=Chapter \(i + 1)\n"
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("unspool-chapters-\(UUID().uuidString).txt")
+        do { try text.write(to: url, atomically: true, encoding: .utf8) } catch { return nil }
+        return url
     }
 }

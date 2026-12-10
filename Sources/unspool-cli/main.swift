@@ -93,6 +93,37 @@ if let first = args.first, MediaFiles.isVideoFile(URL(fileURLWithPath: first)), 
     } catch { fail("\nconversion failed: \(error.localizedDescription)") }
 }
 
+// unspool-cli <Blu-ray folder> [--playlist 00800] [output.mkv|output.mp4] [--hevc] : list or convert a BDMV playlist
+if let first = args.first, !first.hasPrefix("-"),
+   FileManager.default.fileExists(atPath: first), BluRayScanner.locateRoot(URL(fileURLWithPath: first)) != nil {
+    let bd: BluRayDisc
+    do { bd = try BluRayScanner.scan(URL(fileURLWithPath: first)) } catch { fail(error.localizedDescription) }
+    print("Blu-ray \(bd.name)\(bd.isEncrypted ? " (AACS folder present)" : "")")
+    for p in bd.playlists {
+        let langs = Set(p.languages.values).sorted().joined(separator: ",")
+        print("  \(p.number)  \(p.formattedDuration)  \(p.clips.count) clip(s)  \(p.chapterStarts.count) chapters  \(langs)")
+    }
+    var playlist = bd.mainPlaylist
+    if let i = args.firstIndex(of: "--playlist"), i + 1 < args.count {
+        playlist = bd.playlists.first { $0.number == args[i + 1] }
+    }
+    guard let out = args.dropFirst().first(where: { ["mkv", "mp4"].contains(URL(fileURLWithPath: $0).pathExtension.lowercased()) }) else { exit(0) }
+    guard let playlist else { fail("playlist not found") }
+    guard let tools = FFmpegTools.locate() else { fail("ffmpeg not found") }
+    let outURL = URL(fileURLWithPath: out)
+    var o = ConversionOptions()
+    if outURL.pathExtension.lowercased() == "mp4" { o.format = args.contains("--hevc") ? .mp4HEVC : .mp4H264 }
+    do {
+        let info = try await playlist.mediaInfo(discName: bd.name, isMain: playlist == bd.mainPlaylist, tools: tools)
+        print("Playlist \(playlist.number): \(info.formattedDuration) · \(info.summary)")
+        try await MediaConverter(tools: tools, options: o).convert(info, to: outURL) { f in
+            print(String(format: "\r%5.1f%%", f * 100), terminator: ""); fflush(stdout)
+        }
+        print("\nDone → \(outURL.path)")
+        exit(0)
+    } catch { fail("\nconversion failed: \(error.localizedDescription)") }
+}
+
 guard let path = args.first, !path.hasPrefix("-") else {
     fail("usage: unspool-cli <VIDEO_TS folder> [--main | --title N] [output.mkv|output.mp4] [--hevc] [--hw] [--no-subs] [--quality high|balanced|small] [--deinterlace auto|always|off] [--diagnostics]")
 }
