@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds a small unencrypted Blu-ray folder (BDMV) for testing.
-# Playlist 00000: clips 00001 (12 s) + 00002 (8 s), chapters at 0/6/12 s, English + French audio (languages only in the playlist).
+# Playlist 00000: clips 00001 (12 s) + 00002 (11 s), chapters at 0/6/12 s, English + French audio (languages only in the playlist).
 # Playlist 00001: clip 00002 alone (extra). 00002 duplicates 00000 (should be hidden). 00003 is 3 s (skipped).
 # Usage: scripts/make-test-bluray.sh <ffmpeg> <output dir>
 set -euo pipefail
@@ -15,10 +15,10 @@ clip() { # <name> <seconds> <tone>
     -f mpegts -mpegts_m2ts_mode 1 -mpegts_start_pid 0x1011 "$DISC/BDMV/STREAM/$1.m2ts"
 }
 clip 00001 12 440
-clip 00002 8 330
+clip 00002 11 330
 LANGS="langs=0x1011:v:und,0x1100:a:eng,0x1101:a:fra"
-python3 "$HERE/make-mpls.py" "$DISC/BDMV/PLAYLIST/00000.mpls" 1.4 00001:12,00002:8 "marks=0@0,0@6,1@0" "$LANGS"
-python3 "$HERE/make-mpls.py" "$DISC/BDMV/PLAYLIST/00001.mpls" 1.4 00002:8 "marks=0@0" "$LANGS"
-python3 "$HERE/make-mpls.py" "$DISC/BDMV/PLAYLIST/00002.mpls" 1.4 00001:12,00002:8 "marks=0@0" "$LANGS"
+python3 "$HERE/make-mpls.py" "$DISC/BDMV/PLAYLIST/00000.mpls" 1.4 00001:12,00002:11 "marks=0@0,0@6,1@0" "$LANGS"
+python3 "$HERE/make-mpls.py" "$DISC/BDMV/PLAYLIST/00001.mpls" 1.4 00002:11 "marks=0@0" "$LANGS"
+python3 "$HERE/make-mpls.py" "$DISC/BDMV/PLAYLIST/00002.mpls" 1.4 00001:12,00002:11 "marks=0@0" "$LANGS"
 python3 "$HERE/make-mpls.py" "$DISC/BDMV/PLAYLIST/00003.mpls" 1.4 00001:3 "marks=0@0" "$LANGS"
 echo "$DISC"

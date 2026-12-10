@@ -50,8 +50,8 @@ check "$WORK/old.mp4" "-show_entries stream=codec_name" "h264 aac"
 echo "==> Blu-ray (BDMV) folder"
 BD="$("$(dirname "$0")/make-test-bluray.sh" "$BIN/ffmpeg" "$WORK/bd")"
 "$BIN/unspool-cli" "$BD" | tee "$WORK/bd.txt"
-grep -q "^  00000  0:20  2 clip(s)  3 chapters  eng,fra" "$WORK/bd.txt" || { echo "FAIL: main playlist not listed as expected"; exit 1; }
-grep -q "^  00001  0:08" "$WORK/bd.txt" || { echo "FAIL: extra playlist missing"; exit 1; }
+grep -q "^  00000  0:23  2 clip(s)  3 chapters  eng,fra" "$WORK/bd.txt" || { echo "FAIL: main playlist not listed as expected"; exit 1; }
+grep -q "^  00001  0:11" "$WORK/bd.txt" || { echo "FAIL: extra playlist missing"; exit 1; }
 if grep -q "^  0000[23]" "$WORK/bd.txt"; then echo "FAIL: duplicate/short playlists should be hidden"; exit 1; fi
 echo "ok   playlists"
 "$BIN/unspool-cli" "$BD/BDMV" "$WORK/bd.mkv"
@@ -60,7 +60,7 @@ check "$WORK/bd.mkv" "-show_entries stream_tags=language -select_streams a" "eng
 check "$WORK/bd.mkv" "-show_entries chapter=start_time" "0.000000 6.000000 12.000000"
 check "$WORK/bd.mkv" "-show_entries format_tags=title" "Test Movie"
 dur="$("$BIN/ffprobe" -v error -show_entries format=duration -of csv=p=0 "$WORK/bd.mkv")"
-awk -v d="$dur" 'BEGIN { exit !(d > 19.5 && d < 20.5) }' || { echo "FAIL: bd.mkv duration $dur"; exit 1; }
+awk -v d="$dur" 'BEGIN { exit !(d > 22.5 && d < 23.5) }' || { echo "FAIL: bd.mkv duration $dur"; exit 1; }
 echo "ok   bd.mkv duration $dur (both clips joined)"
 "$BIN/unspool-cli" "$BD" "$WORK/bd.mp4"
 check "$WORK/bd.mp4" "-show_entries stream=codec_name -select_streams V" "h264"
