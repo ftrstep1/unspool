@@ -46,7 +46,7 @@ struct UpdateSheet: View {
                 details(info)
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Downloading and installing… Unspool will reopen by itself.")
+                    Text("\(model.installStep) Unspool will reopen by itself.")
                 }
             case .failed(let message):
                 Label(message, systemImage: "exclamationmark.triangle.fill")
@@ -64,7 +64,7 @@ struct UpdateSheet: View {
                         .keyboardShortcut(.defaultAction)
                         .disabled(model.isConverting)
                 case .installing:
-                    EmptyView()
+                    Button("Cancel") { model.cancelUpdateInstall() }.keyboardShortcut(.cancelAction)
                 case .failed:
                     Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                     Button("Try Again") { model.checkForUpdates(userInitiated: true) }

@@ -74,6 +74,8 @@ final class AppModel {
     var toast: String?
     var updateState: UpdateState = .idle
     var showUpdateSheet = false
+    var installStep = ""
+    private var installTask: Task<Void, Never>?
     var isCollectingDiagnostics = false
 
     init() {
@@ -379,16 +381,30 @@ final class AppModel {
     func installUpdate() {
         guard case .available(let info) = updateState, !isConverting else { return }
         updateState = .installing(info)
-        Task {
+        installStep = "Downloading…"
+        installTask = Task {
             do {
                 let zip = try await Updater.download(info, token: nil)
+                try Task.checkCancellation()
+                installStep = "Unpacking…"
                 let app = try await Task.detached { try Updater.extract(zip) }.value
+                try Task.checkCancellation()
+                installStep = "Restarting Unspool…"
                 try AppInstaller.installAndRelaunch(app)
+            } catch is CancellationError {
+                updateState = .available(info)
             } catch {
+                if Task.isCancelled { updateState = .available(info); return }
                 Diagnostics.shared.record("Update install failed", String(describing: error))
                 updateState = .failed(error.localizedDescription)
             }
         }
+    }
+
+    func cancelUpdateInstall() {
+        installTask?.cancel()
+        installTask = nil
+        if case .installing(let info) = updateState { updateState = .available(info) }
     }
 
     // MARK: - Diagnostics

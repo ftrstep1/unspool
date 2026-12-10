@@ -3,6 +3,7 @@ import UnspoolCore
 
 /// Swaps the running app for a freshly downloaded copy and relaunches it.
 enum AppInstaller {
+    @MainActor
     static func installAndRelaunch(_ newApp: URL) throws {
         let fm = FileManager.default
         var target = Bundle.main.bundleURL
@@ -38,6 +39,17 @@ enum AppInstaller {
         p.standardError = FileHandle.nullDevice
         try p.run()
         Diagnostics.shared.record("Installing update and relaunching", "\(newApp.path) → \(target.path)")
-        NSApp.terminate(nil)
+        quitForUpdate()
+    }
+
+    /// Quits so the helper script can swap the app. A polite terminate first; if something
+    /// (such as an open sheet) keeps the app alive, exit anyway after two seconds.
+    @MainActor
+    static func quitForUpdate() {
+        for window in NSApp.windows {
+            for sheet in window.sheets { window.endSheet(sheet) }
+        }
+        DispatchQueue.main.async { NSApp.terminate(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { exit(0) }
     }
 }
