@@ -5,22 +5,17 @@ import UnspoolCore
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
-    @State private var dropTargeted = false
 
     var body: some View {
         @Bindable var model = model
-        Group {
-            if let disc = model.disc {
-                DiscView(disc: disc)
-            } else {
-                DropZone(targeted: dropTargeted)
-            }
+        TabView(selection: $model.selectedTab) {
+            ConvertTab()
+                .tabItem { Label("Convert", systemImage: "arrow.triangle.2.circlepath") }
+                .tag(AppTab.convert)
+            SubtitlesTab()
+                .tabItem { Label("Subtitles", systemImage: "captions.bubble") }
+                .tag(AppTab.subtitles)
         }
-        .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first, !model.isConverting else { return false }
-            model.load(url)
-            return true
-        } isTargeted: { dropTargeted = $0 }
         .overlay(alignment: .top) {
             if model.tools == nil {
                 MissingFFmpegBanner()
@@ -55,6 +50,28 @@ struct ContentView: View {
     }
 }
 
+struct ConvertTab: View {
+    @Environment(AppModel.self) private var model
+    @State private var dropTargeted = false
+
+    var body: some View {
+        Group {
+            if let disc = model.disc {
+                DiscView(disc: disc)
+            } else if !model.files.isEmpty {
+                FilesView()
+            } else {
+                DropZone(targeted: dropTargeted)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !urls.isEmpty, !model.isConverting else { return false }
+            model.open(urls)
+            return true
+        } isTargeted: { dropTargeted = $0 }
+    }
+}
+
 // MARK: - Empty state
 
 struct DropZone: View {
@@ -72,14 +89,16 @@ struct DropZone: View {
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .fill(targeted ? Color.accentColor.opacity(0.08) : Color.clear))
                 VStack(spacing: 14) {
-                    Image(systemName: "opticaldisc")
+                    Image(systemName: "film.stack")
                         .font(.system(size: 56, weight: .light))
                         .foregroundStyle(targeted ? Color.accentColor : .secondary)
-                    Text("Drop a VIDEO_TS folder here")
+                    Text("Drop a DVD or video files here")
                         .font(.title2.weight(.semibold))
-                    Text("Or the folder or DVD that contains it.")
+                    Text("A VIDEO_TS folder, or old AVI, MPG, WMV, MOV, FLV and other videos to turn into MKV or MP4.")
+                        .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
-                    Button("Choose Folder…") { model.chooseFolder() }
+                        .padding(.horizontal, 24)
+                    Button("Choose…") { model.chooseFolder() }
                         .controlSize(.large)
                         .padding(.top, 4)
                 }
@@ -280,7 +299,7 @@ struct JobStatusView: View {
                 .help(message)
                 .onTapGesture {
                     let alert = NSAlert()
-                    alert.messageText = "Title \(job.titleNumber) couldn’t be converted"
+                    alert.messageText = job.titleNumber > 0 ? "Title \(job.titleNumber) couldn’t be converted" : "\(job.output.deletingPathExtension().lastPathComponent) couldn’t be converted"
                     alert.informativeText = message
                     alert.addButton(withTitle: "Copy Diagnostics")
                     alert.addButton(withTitle: "Close")
@@ -290,6 +309,58 @@ struct JobStatusView: View {
                 }
         case .cancelled:
             Text("Cancelled").foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - Video files
+
+struct FilesView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "film.stack.fill").font(.system(size: 28)).foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(model.files.count) video\(model.files.count == 1 ? "" : "s")").font(.title2.weight(.semibold))
+                    Text("Drop more files to add them.").font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Clear") { model.clearFiles() }.disabled(model.isConverting)
+                Button("Add…") { model.chooseFolder() }.disabled(model.isConverting)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            Divider()
+            List {
+                ForEach(model.files) { item in
+                    HStack(spacing: 12) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path)).resizable().frame(width: 32, height: 32)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.url.lastPathComponent).font(.headline).lineLimit(1).truncationMode(.middle)
+                            if let problem = item.problem {
+                                Text(problem).font(.callout).foregroundStyle(.red).lineLimit(2)
+                            } else if let info = item.info {
+                                Text("\(info.formattedDuration) · \(info.summary)").font(.callout).foregroundStyle(.secondary)
+                            } else {
+                                Text("Reading…").font(.callout).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        if item.output != nil {
+                            JobStatusView(job: Job(titleNumber: 0, output: item.output!, state: item.state))
+                                .frame(width: 230, alignment: .trailing)
+                        } else if !model.isConverting {
+                            Button { model.removeFile(item.id) } label: { Image(systemName: "xmark.circle.fill") }
+                                .buttonStyle(.plain).foregroundStyle(.secondary).help("Remove from the list")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .listStyle(.inset(alternatesRowBackgrounds: true))
+            Divider()
+            OptionsPanel()
         }
     }
 }
@@ -361,7 +432,7 @@ struct OptionsPanel: View {
                     ProgressView(value: model.overallProgress).frame(maxWidth: 240)
                 }
                 Spacer()
-                if !model.isConverting && model.jobs.values.contains(where: { $0.state == .done }) {
+                if !model.isConverting && (model.jobs.values.contains(where: { $0.state == .done }) || model.files.contains(where: { $0.state == .done })) {
                     Button("Show in Finder") { model.revealOutputs() }
                 }
                 if model.isConverting {
@@ -371,7 +442,7 @@ struct OptionsPanel: View {
                     Button(convertLabel) { model.startConversion() }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(model.selected.isEmpty || model.tools == nil)
+                        .disabled(!model.canConvert || model.tools == nil)
                 }
             }
         }
@@ -380,10 +451,12 @@ struct OptionsPanel: View {
     }
 
     var convertLabel: String {
-        switch model.selected.count {
+        let n = model.convertCount
+        let noun = model.disc != nil ? "Title" : "Video"
+        switch n {
         case 0: return "Convert"
-        case 1: return "Convert Title"
-        default: return "Convert \(model.selected.count) Titles"
+        case 1: return "Convert \(noun)"
+        default: return "Convert \(n) \(noun)s"
         }
     }
 }

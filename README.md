@@ -2,14 +2,32 @@
 
 # Unspool
 
-A small personal Mac app that turns a DVD's `VIDEO_TS` folder into a single video file.
+A small personal Mac app with two tabs:
+
+- **Convert**: turns a DVD's `VIDEO_TS` folder, or old video files (AVI, MPG, WMV, MOV, FLV…), into a modern MKV or MP4.
+- **Subtitles**: makes English subtitles for any video, whatever language is spoken, entirely on your Mac.
+
+## Convert
 
 - **Drop a VIDEO_TS folder** (or the folder/disc containing it) on the window or the Dock icon.
 - It reads the disc's index, lists every title with its length, chapters, audio and subtitle languages, and **selects the main (longest) title** for you. Tick more titles to convert them too; each becomes its own file.
 - **MKV · Original quality** (default): copies the video and every audio and subtitle track without re-encoding, with chapters, language tags, the correct aspect ratio and the disc's subtitle colours. Fast, about as long as copying the files.
 - **MP4 · H.264 / H.265**: re-encodes for phones and TVs, with deinterlacing (home video is usually interlaced) and an optional hardware encoder. DVD subtitles can't go in MP4, so they're left out.
 
+- **Video files**: drop one or many. MKV keeps the original video and audio as they are (old DivX/Xvid AVIs are repaired on the way); MP4 re-encodes to H.264/H.265.
+
 Made for home-made, unencrypted DVDs. It doesn't decrypt commercial discs.
+
+## Subtitles
+
+Drop videos (MP4, MKV, AVI, …) on the Subtitles tab and click **Create Subtitles**.
+
+- Uses OpenAI's **Whisper large-v3**, the most accurate Whisper model, via [whisper.cpp](https://github.com/ggml-org/whisper.cpp) with the GPU on Apple Silicon. The 3.1 GB model downloads once, on first use. Nothing leaves the Mac.
+- The spoken language is detected from three 30-second samples spread through the video, so an opening credits song doesn't fool it. You can also pick the language yourself.
+- English speech is transcribed. Any other language is translated straight to English by Whisper. Optionally it also saves the original-language subtitles (about twice as long).
+- A voice-detection model (Silero VAD) skips music and silence, which is where Whisper tends to invent lines.
+- Output: `Movie.en.srt` next to the video (VLC, IINA, Plex and Infuse pick it up automatically) and/or a copy of the video with an English subtitle track added.
+- **Accuracy report**: for every video you get the detected language and how sure it was, the share of lines Whisper was confident about, and a list of timestamps worth checking (low confidence, or a line that may not have come out in English).
 
 ## Install
 

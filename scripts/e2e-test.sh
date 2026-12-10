@@ -39,6 +39,14 @@ check "$WORK/extra-sw.mp4" "-show_entries stream=codec_name -select_streams V" "
 check "$WORK/extra-sw.mp4" "-show_entries stream=codec_name -select_streams a" "aac"
 check "$WORK/extra-sw.mp4" "-show_entries stream=display_aspect_ratio -select_streams v" "4:3"
 
+echo "==> Old-style AVI (Xvid + MP3, packed B-frames) to MKV and MP4"
+"$BIN/ffmpeg" -hide_banner -loglevel error -y -f lavfi -i testsrc=size=640x480:rate=25:duration=8 \
+  -f lavfi -i sine=frequency=500:duration=8 -c:v mpeg4 -vtag XVID -bf 2 -q:v 4 -c:a libmp3lame -b:a 128k "$WORK/old.avi"
+"$BIN/unspool-cli" "$WORK/old.avi" "$WORK/old.mkv"
+check "$WORK/old.mkv" "-show_entries stream=codec_name" "mpeg4 mp3"
+"$BIN/unspool-cli" "$WORK/old.avi" "$WORK/old.mp4"
+check "$WORK/old.mp4" "-show_entries stream=codec_name" "h264 aac"
+
 echo "==> Quarantined ffmpeg + diagnostics report"
 for t in ffmpeg ffprobe; do xattr -w com.apple.quarantine "0081;00000000;Safari;" "$BIN/$t"; done
 "$BIN/unspool-cli" "$DVD" --title 2 "$WORK/q.mkv" --diagnostics > "$WORK/report.txt"

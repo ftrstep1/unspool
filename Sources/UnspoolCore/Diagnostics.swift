@@ -65,6 +65,13 @@ public final class Diagnostics: @unchecked Sendable {
         } else {
             r.append("ffmpeg: NOT FOUND")
         }
+        if let w = WhisperTools.locate() {
+            r.append("whisper-cli: \(w.whisper.path)")
+        } else {
+            r.append("whisper-cli: not included")
+        }
+        r.append("Speech model: \(ModelStore.isInstalled(.largeV3) ? "installed" : "not installed") (\(ModelStore.path(.largeV3).path))")
+        r.append("Voice-detection model: \(ModelStore.isInstalled(.vad) ? "installed" : "not installed")")
         if let outputFolder {
             let fm = FileManager.default
             r.append("Output folder: \(outputFolder.path) (writable: \(fm.isWritableFile(atPath: outputFolder.path)))")

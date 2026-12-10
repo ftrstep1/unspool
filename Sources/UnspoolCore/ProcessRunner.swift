@@ -118,7 +118,9 @@ public enum ProcessRunner {
         _ arguments: [String],
         input: TitleStream? = nil,
         inputLimit: Int64? = nil,
-        progress: (@Sendable (Int64) -> Void)? = nil
+        progress: (@Sendable (Int64) -> Void)? = nil,
+        onStdoutLine: (@Sendable (String) -> Void)? = nil,
+        onStderrLine: (@Sendable (String) -> Void)? = nil
     ) async throws -> Result {
         // Writing to a pipe whose reader has exited must not kill the app.
         signal(SIGPIPE, SIG_IGN)
@@ -155,12 +157,12 @@ public enum ProcessRunner {
 
         group.enter()
         Thread.detachNewThread {
-            outBox.data = (try? outPipe.fileHandleForReading.readToEnd()) ?? Data()
+            outBox.data = readAll(outPipe.fileHandleForReading, onLine: onStdoutLine)
             group.leave()
         }
         group.enter()
         Thread.detachNewThread {
-            errBox.data = (try? errPipe.fileHandleForReading.readToEnd()) ?? Data()
+            errBox.data = readAll(errPipe.fileHandleForReading, onLine: onStderrLine)
             group.leave()
         }
         if let input, let inPipe {
@@ -205,6 +207,26 @@ public enum ProcessRunner {
             if process.isRunning { process.terminate() }
         }
     }
+}
+
+/// Reads a pipe to EOF. With `onLine`, also reports each complete line (\n or \r terminated) as it arrives.
+func readAll(_ handle: FileHandle, onLine: (@Sendable (String) -> Void)?) -> Data {
+    guard let onLine else { return (try? handle.readToEnd()) ?? Data() }
+    var all = Data()
+    var pending = Data()
+    while true {
+        let chunk = handle.availableData
+        if chunk.isEmpty { break }
+        all.append(chunk)
+        pending.append(chunk)
+        while let i = pending.firstIndex(where: { $0 == 0x0A || $0 == 0x0D }) {
+            let line = pending[pending.startIndex..<i]
+            pending.removeSubrange(pending.startIndex...i)
+            if !line.isEmpty { onLine(String(decoding: line, as: UTF8.self)) }
+        }
+    }
+    if !pending.isEmpty { onLine(String(decoding: pending, as: UTF8.self)) }
+    return all
 }
 
 final class CountBox: @unchecked Sendable {

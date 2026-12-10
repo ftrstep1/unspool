@@ -31,6 +31,72 @@ if args.first == "--update-test" {
         fail("update test failed: \(error.localizedDescription)")
     }
 }
+// unspool-cli --subtitles <video> [--lang it] [--embed] [--original] [--out folder]
+if args.first == "--subtitles" {
+    args.removeFirst()
+    guard let file = args.first else { fail("usage: unspool-cli --subtitles <video> [--lang xx] [--embed] [--original] [--out folder]") }
+    var subOptions = SubtitleOptions()
+    var outFolder = URL(fileURLWithPath: file).deletingLastPathComponent()
+    var j = 1
+    while j < args.count {
+        switch args[j] {
+        case "--lang": j += 1; subOptions.language = args[j]
+        case "--embed": subOptions.embedInCopy = true
+        case "--original": subOptions.alsoOriginalLanguage = true
+        case "--out": j += 1; outFolder = URL(fileURLWithPath: args[j])
+        default: fail("unknown option \(args[j])")
+        }
+        j += 1
+    }
+    guard let tools = FFmpegTools.locate() else { fail("ffmpeg not found") }
+    guard let whisper = WhisperTools.locate() else { fail("whisper-cli not found") }
+    guard ModelStore.isInstalled(.largeV3) else { fail("speech model missing; run unspool-cli --download-models") }
+    let engine = SubtitleEngine(tools: tools, whisper: whisper, options: subOptions)
+    do {
+        let result = try await engine.run(URL(fileURLWithPath: file), outputFolder: outFolder) { stage in
+            switch stage {
+            case .preparingAudio: print("Preparing audio…")
+            case .detectingLanguage: print("Detecting language…")
+            case .transcribing(let f, let lang, let tr): print(String(format: "\r%@ %@ %5.1f%%", tr ? "Translating" : "Transcribing", lang, f * 100), terminator: ""); fflush(stdout)
+            case .embedding: print("\nAdding subtitles to a copy of the video…")
+            }
+        }
+        print("")
+        print(result.report(fileName: URL(fileURLWithPath: file).lastPathComponent))
+        if let u = result.srtURL { print("SRT: \(u.path)") }
+        if let u = result.originalSRTURL { print("Original-language SRT: \(u.path)") }
+        if let u = result.embeddedURL { print("Video: \(u.path)") }
+        exit(0)
+    } catch {
+        fail("subtitles failed: \(error.localizedDescription)")
+    }
+}
+
+if args.first == "--download-models" {
+    do {
+        try await ModelStore.installAll { p in print(String(format: "\r%5.1f%%", p * 100), terminator: ""); fflush(stdout) }
+        print("\nModels in \(ModelStore.directory.path)")
+        exit(0)
+    } catch { fail("download failed: \(error.localizedDescription)") }
+}
+
+// unspool-cli <video file> <output.mkv|output.mp4> : convert an ordinary video file
+if let first = args.first, MediaFiles.isVideoFile(URL(fileURLWithPath: first)), args.count >= 2, !args[1].hasPrefix("-") {
+    guard let tools = FFmpegTools.locate() else { fail("ffmpeg not found") }
+    let out = URL(fileURLWithPath: args[1])
+    var o = ConversionOptions()
+    if out.pathExtension.lowercased() == "mp4" { o.format = args.contains("--hevc") ? .mp4HEVC : .mp4H264 }
+    do {
+        let info = try await MediaProbe.probe(URL(fileURLWithPath: first), tools: tools)
+        print("\(info.url.lastPathComponent): \(info.formattedDuration) · \(info.summary)")
+        try await MediaConverter(tools: tools, options: o).convert(info, to: out) { f in
+            print(String(format: "\r%5.1f%%", f * 100), terminator: ""); fflush(stdout)
+        }
+        print("\nDone → \(out.path)")
+        exit(0)
+    } catch { fail("\nconversion failed: \(error.localizedDescription)") }
+}
+
 guard let path = args.first, !path.hasPrefix("-") else {
     fail("usage: unspool-cli <VIDEO_TS folder> [--main | --title N] [output.mkv|output.mp4] [--hevc] [--hw] [--no-subs] [--quality high|balanced|small] [--deinterlace auto|always|off] [--diagnostics]")
 }

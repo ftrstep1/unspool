@@ -27,13 +27,19 @@ jobs:
         run: swift test
 
       - name: Build app
-        run: ARCH=${{ matrix.arch }} ./build.sh
+        run: |
+          ARCH=${{ matrix.arch }} ./build.sh
+          test -x build/Unspool.app/Contents/Resources/bin/whisper-cli
 
       - name: End-to-end test
         if: matrix.arch == 'arm64'
         run: |
           brew install dvdauthor
           scripts/e2e-test.sh build/Unspool.app
+
+      - name: Subtitle test (small Whisper model)
+        if: matrix.arch == 'arm64'
+        run: scripts/subtitle-test.sh build/Unspool.app
 
       - name: Updater test (download + unpack the current release)
         if: matrix.arch == 'arm64'

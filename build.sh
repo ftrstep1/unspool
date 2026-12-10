@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="1.1"
+VERSION="1.2"
 # Build number = time of the current commit (UTC), so every machine building the same commit
 # gets the same number and the in-app updater can compare versions.
 BUILD="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M 2>/dev/null || true)"
@@ -27,6 +27,11 @@ if [[ ! -x "$VENDOR/ffmpeg" || ! -x "$VENDOR/ffprobe" ]]; then
   ./scripts/fetch-ffmpeg.sh "$ARCH" "$VENDOR"
 fi
 
+# 1b. whisper-cli for the Subtitles tab (optional: needs cmake)
+if [[ ! -x "$VENDOR/whisper-cli" ]]; then
+  ./scripts/build-whisper.sh "$ARCH" "$VENDOR" || echo "    (continuing without subtitles support)"
+fi
+
 # 2. Compile
 echo "==> Compiling (this takes a minute the first time)"
 SWIFT_FLAGS=(-c release --arch "$ARCH")
@@ -41,6 +46,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin"
 cp "$BIN/Unspool" "$APP/Contents/MacOS/Unspool"
 cp "$BIN/unspool-cli" "$APP/Contents/Resources/bin/unspool-cli"
 cp "$VENDOR/ffmpeg" "$VENDOR/ffprobe" "$APP/Contents/Resources/bin/"
+[[ -x "$VENDOR/whisper-cli" ]] && cp "$VENDOR/whisper-cli" "$APP/Contents/Resources/bin/"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" Resources/Info.plist > "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
@@ -50,6 +56,7 @@ xattr -cr "$APP" 2>/dev/null || true
 codesign --force --sign - "$APP/Contents/Resources/bin/ffmpeg"
 codesign --force --sign - "$APP/Contents/Resources/bin/ffprobe"
 codesign --force --sign - "$APP/Contents/Resources/bin/unspool-cli"
+[[ -x "$APP/Contents/Resources/bin/whisper-cli" ]] && codesign --force --sign - "$APP/Contents/Resources/bin/whisper-cli"
 codesign --force --sign - "$APP"
 
 echo "==> Built $(pwd)/$APP (version $VERSION, build $BUILD)"

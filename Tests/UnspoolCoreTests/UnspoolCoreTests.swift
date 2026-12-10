@@ -68,4 +68,56 @@ final class UnspoolCoreTests: XCTestCase {
         XCTAssertEqual(s.map(\.id), [0x1BF, 0x1E0, 0x80])
         XCTAssertEqual(s[2].channels, 6)
     }
+
+    // MARK: Subtitles
+
+    func testWhisperJSONAndCues() {
+        let json = #"{"result":{"language":"it"},"transcription":[{"offsets":{"from":1000,"to":3500},"text":" Hello there, how are you?","tokens":[{"text":"[_BEG_]","p":0.9},{"text":" Hello","p":0.95},{"text":" there","p":0.9}]},{"offsets":{"from":4000,"to":6000},"text":" Mumble","tokens":[{"text":" Mum","p":0.2},{"text":"ble","p":0.3}]},{"offsets":{"from":6000,"to":6200},"text":" [BLANK_AUDIO]","tokens":[]}]}"#
+        let segs = WhisperJSON.parse(Data(json.utf8))
+        XCTAssertEqual(segs.count, 3)
+        XCTAssertEqual(segs[0].tokenProbabilities.count, 2)   // [_BEG_] ignored
+        let cues = SRTWriter.cues(from: segs, expectEnglish: true, sourceLanguage: "it")
+        XCTAssertEqual(cues.count, 2)                          // blank audio dropped
+        XCTAssertFalse(cues[0].lowConfidence)
+        XCTAssertTrue(cues[1].lowConfidence)
+        let srt = SRTWriter.srt(cues)
+        XCTAssertTrue(srt.hasPrefix("1\n00:00:01,000 --> 00:00:03,500\nHello there, how are you?\n\n2\n"))
+    }
+
+    func testLongSegmentsAreSplitAndWrapped() {
+        let text = "This is a rather long line of dialogue that keeps going and going, and it certainly will not fit on one subtitle line at all."
+        let pieces = SRTWriter.split(text, start: 10, end: 20)
+        XCTAssertGreaterThan(pieces.count, 1)
+        XCTAssertEqual(pieces.first!.start, 10, accuracy: 0.001)
+        XCTAssertEqual(pieces.last!.end, 20, accuracy: 0.001)
+        XCTAssertEqual(pieces.map(\.text).joined(separator: " "), text)
+        for p in pieces {
+            for line in SRTWriter.wrap(p.text).split(separator: "\n") { XCTAssertLessThanOrEqual(line.count, 46) }
+        }
+    }
+
+    func testEnglishCheck() {
+        XCTAssertTrue(SRTWriter.looksEnglish("I don't know what you mean by that."))
+        XCTAssertFalse(SRTWriter.looksEnglish("Non so cosa vuoi dire con questo, davvero."))
+        XCTAssertFalse(SRTWriter.looksEnglish("何を言っているのか分かりません"))
+        XCTAssertTrue(SRTWriter.looksEnglish("Ciao!"))   // too short to judge
+    }
+
+    func testDetectedLanguageParsing() {
+        let log = "whisper_full_with_state: auto-detected language: fr (p = 0.987654)\n"
+        let r = SubtitleEngine.parseDetectedLanguage(log)
+        XCTAssertEqual(r?.0, "fr")
+        XCTAssertEqual(r?.1 ?? 0, 0.9877, accuracy: 0.001)
+    }
+
+    func testAVIRemuxUnpacksBFrames() {
+        let tools = FFmpegTools(ffmpeg: URL(fileURLWithPath: "/bin/ffmpeg"), ffprobe: URL(fileURLWithPath: "/bin/ffprobe"))
+        let info = MediaInfo(url: URL(fileURLWithPath: "/tmp/old.avi"), duration: 60, formatName: "avi", streams: [
+            MediaStream(index: 0, type: "video", codec: "mpeg4", channels: nil, language: nil, isAttachedPicture: false),
+            MediaStream(index: 1, type: "audio", codec: "mp3", channels: 2, language: nil, isAttachedPicture: false),
+        ])
+        let args = MediaConverter(tools: tools, options: ConversionOptions()).arguments(info, output: URL(fileURLWithPath: "/tmp/o.mkv"))
+        XCTAssertTrue(args.contains("mpeg4_unpack_bframes"))
+        XCTAssertTrue(args.contains("0:1"))
+    }
 }

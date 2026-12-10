@@ -18,7 +18,7 @@ struct UnspoolApp: App {
                 Button("Check for Updates…") { AppModel.shared.checkForUpdates(userInitiated: true) }
             }
             CommandGroup(replacing: .newItem) {
-                Button("Open VIDEO_TS…") { AppModel.shared.chooseFolder() }
+                Button("Open…") { AppModel.shared.chooseFolder() }
                     .keyboardShortcut("o")
             }
             CommandGroup(replacing: .help) {
@@ -40,8 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Folders dropped on the Dock icon or opened with "Open With".
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.first else { return }
-        Task { @MainActor in AppModel.shared.load(url) }
+        guard !urls.isEmpty else { return }
+        Task { @MainActor in AppModel.shared.open(urls) }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
