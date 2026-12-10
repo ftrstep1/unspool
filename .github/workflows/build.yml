@@ -39,6 +39,9 @@ jobs:
 
       - name: Subtitle test (small Whisper model)
         if: matrix.arch == 'arm64'
+        timeout-minutes: 20
+        env:
+          UNSPOOL_WHISPER_CPU: "1"
         run: scripts/subtitle-test.sh build/Unspool.app
 
       - name: Updater test (download + unpack the current release)

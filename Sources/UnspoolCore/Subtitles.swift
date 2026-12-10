@@ -254,6 +254,9 @@ public struct SubtitleEngine {
 
     var threads: Int { max(4, min(ProcessInfo.processInfo.activeProcessorCount, 12)) }
 
+    /// UNSPOOL_WHISPER_CPU=1 turns the GPU off (virtual Macs, such as CI runners, have a very slow one).
+    var gpuArgs: [String] { ProcessInfo.processInfo.environment["UNSPOOL_WHISPER_CPU"] == "1" ? ["-ng"] : [] }
+
     public func run(_ input: URL, outputFolder: URL, stage: @escaping @Sendable (SubtitleStage) -> Void) async throws -> SubtitleResult {
         let started = Date()
         let info = try await MediaProbe.probe(input, tools: tools)
@@ -333,7 +336,7 @@ public struct SubtitleEngine {
             let clip = work.appendingPathComponent("lang\(i).wav")
             try await ffmpeg(["-ss", String(format: "%.1f", start), "-t", "30", "-i", wav.path, "-c", "copy", clip.path])
             let r = try await ProcessRunner.run(whisper.whisper, ["-m", ModelStore.path(.largeV3).path, "-f", clip.path,
-                                                                  "-dl", "-t", "\(threads)"])
+                                                                  "-dl", "-t", "\(threads)"] + gpuArgs)
             try Task.checkCancellation()
             if let found = Self.parseDetectedLanguage(r.stderr + String(decoding: r.stdout, as: UTF8.self)) {
                 scores[found.0, default: 0] += found.1
@@ -355,7 +358,7 @@ public struct SubtitleEngine {
                     progress: @escaping @Sendable (Double) -> Void) async throws -> [SubtitleCue] {
         let outBase = work.appendingPathComponent("whisper-\(name)")
         var args = ["-m", ModelStore.path(.largeV3).path, "-f", wav.path, "-l", language,
-                    "-t", "\(threads)", "-bs", "5", "-bo", "5", "-ojf", "-of", outBase.path, "-pp", "-np"]
+                    "-t", "\(threads)", "-bs", "5", "-bo", "5", "-ojf", "-of", outBase.path, "-pp", "-np"] + gpuArgs
         if translate { args.append("-tr") }
         if ModelStore.isInstalled(.vad) { args += ["--vad", "-vm", ModelStore.path(.vad).path] }
         let r = try await ProcessRunner.run(whisper.whisper, args, onStderrLine: { line in
