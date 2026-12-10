@@ -19,6 +19,15 @@ enum JobState: Equatable {
     }
 }
 
+enum UpdateState: Equatable {
+    case idle
+    case checking
+    case upToDate
+    case available(UpdateInfo)
+    case installing(UpdateInfo)
+    case failed(String)
+}
+
 struct Job: Identifiable, Equatable {
     var id: Int { titleNumber }
     var titleNumber: Int
@@ -48,6 +57,8 @@ final class AppModel {
 
     private var conversionTask: Task<Void, Never>?
     var toast: String?
+    var updateState: UpdateState = .idle
+    var showUpdateSheet = false
     var isCollectingDiagnostics = false
 
     init() {
@@ -197,6 +208,50 @@ final class AppModel {
             NSWorkspace.shared.open(outputFolder)
         } else {
             NSWorkspace.shared.activateFileViewerSelecting(done)
+        }
+    }
+
+    // MARK: - Updates
+
+    var availableUpdate: UpdateInfo? {
+        switch updateState {
+        case .available(let info), .installing(let info): return info
+        default: return nil
+        }
+    }
+
+    /// `userInitiated` shows the result even when there's nothing new; the automatic check at launch stays quiet.
+    func checkForUpdates(userInitiated: Bool) {
+        if case .checking = updateState { return }
+        if case .installing = updateState { return }
+        updateState = .checking
+        if userInitiated { showUpdateSheet = true }
+        Task {
+            do {
+                if let info = try await Updater.check(token: nil) {
+                    updateState = .available(info)
+                } else {
+                    updateState = .upToDate
+                }
+            } catch {
+                Diagnostics.shared.record("Update check failed", String(describing: error))
+                updateState = userInitiated ? .failed(error.localizedDescription) : .idle
+            }
+        }
+    }
+
+    func installUpdate() {
+        guard case .available(let info) = updateState, !isConverting else { return }
+        updateState = .installing(info)
+        Task {
+            do {
+                let zip = try await Updater.download(info, token: nil)
+                let app = try await Task.detached { try Updater.extract(zip) }.value
+                try AppInstaller.installAndRelaunch(app)
+            } catch {
+                Diagnostics.shared.record("Update install failed", String(describing: error))
+                updateState = .failed(error.localizedDescription)
+            }
         }
     }
 

@@ -8,7 +8,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="1.0"
+VERSION="1.1"
+# Build number = time of the current commit (UTC), so every machine building the same commit
+# gets the same number and the in-app updater can compare versions.
+BUILD="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M 2>/dev/null || true)"
+[[ -n "$BUILD" ]] || BUILD="$(date -u +%Y%m%d%H%M)"
 ARCH="${ARCH:-$(uname -m)}"             # arm64 (Apple Silicon) or x86_64 (Intel); override with ARCH=x86_64 ./build.sh
 APP="build/Unspool.app"
 VENDOR="vendor/$ARCH"
@@ -38,7 +42,7 @@ cp "$BIN/Unspool" "$APP/Contents/MacOS/Unspool"
 cp "$BIN/unspool-cli" "$APP/Contents/Resources/bin/unspool-cli"
 cp "$VENDOR/ffmpeg" "$VENDOR/ffprobe" "$APP/Contents/Resources/bin/"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/"
-sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$(date +%Y%m%d%H%M)/" Resources/Info.plist > "$APP/Contents/Info.plist"
+sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" Resources/Info.plist > "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 # 4. Sign locally (ad-hoc) so macOS will run it on this Mac
@@ -48,7 +52,7 @@ codesign --force --sign - "$APP/Contents/Resources/bin/ffprobe"
 codesign --force --sign - "$APP/Contents/Resources/bin/unspool-cli"
 codesign --force --sign - "$APP"
 
-echo "==> Built $(pwd)/$APP"
+echo "==> Built $(pwd)/$APP (version $VERSION, build $BUILD)"
 
 if [[ "${1:-}" == "--install" ]]; then
   rm -rf "/Applications/Unspool.app"

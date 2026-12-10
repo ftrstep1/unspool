@@ -8,6 +8,7 @@ struct ContentView: View {
     @State private var dropTargeted = false
 
     var body: some View {
+        @Bindable var model = model
         Group {
             if let disc = model.disc {
                 DiscView(disc: disc)
@@ -44,10 +45,13 @@ struct ContentView: View {
         }
         .animation(.easeOut(duration: 0.2), value: model.toast)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if model.availableUpdate != nil { UpdateButton() }
                 DiagnosticsButton()
             }
         }
+        .sheet(isPresented: $model.showUpdateSheet) { UpdateSheet() }
+        .task { model.checkForUpdates(userInitiated: false) }
     }
 }
 

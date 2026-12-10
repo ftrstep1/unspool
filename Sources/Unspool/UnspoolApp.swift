@@ -14,6 +14,9 @@ struct UnspoolApp: App {
         }
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { AppModel.shared.checkForUpdates(userInitiated: true) }
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Open VIDEO_TS…") { AppModel.shared.chooseFolder() }
                     .keyboardShortcut("o")

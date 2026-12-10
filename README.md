@@ -37,6 +37,12 @@ cd unspool
 
 You can also open `Package.swift` in Xcode to edit and run the app there. When run that way it uses ffmpeg from Homebrew (`brew install ffmpeg`) or from the folder in the `UNSPOOL_FFMPEG_DIR` environment variable.
 
+## Updates
+
+Unspool checks this repository's `latest` release each time it opens. When there's a newer build, an **Update Available** button appears at the top of the window. Click it, then **Install and Relaunch**: Unspool downloads the right zip for your Mac (Apple Silicon or Intel), replaces itself and reopens. You can also check any time with **Unspool → Check for Updates…**.
+
+Each build's number is the time of its commit (UTC, `YYYYMMDDHHMM`), which is how the app knows whether the release is newer. Updates need the repository to be public.
+
 ## When something goes wrong
 
 Click **Copy Diagnostics** (top right of the window, or Help → Copy Diagnostics, ⇧⌘D) and paste the result into a chat or email. It contains the app and macOS version, where ffmpeg is and whether macOS is blocking it, the disc's file list and structure, and every ffmpeg command Unspool ran with its full error output. It contains no video, just file names and paths. A failed title also offers the same button when you click **Failed**.
