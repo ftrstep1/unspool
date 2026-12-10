@@ -24,7 +24,8 @@ do { disc = try DVDScanner.scan(URL(fileURLWithPath: path)) } catch { fail(error
 for w in disc.warnings { print("warning: \(w)") }
 
 func describe(_ t: DVDTitle) -> String {
-    var parts = ["Title \(t.number)", t.formattedDuration, "\(max(t.chapterStarts.count, 1)) chapters"]
+    let chapters = max(t.chapterStarts.count, 1)
+    var parts = ["Title \(t.number)", t.formattedDuration, "\(chapters) chapter\(chapters == 1 ? "" : "s")"]
     if let a = t.aspect { parts.append(a.rawValue) }
     if !t.audioTracks.isEmpty { parts.append("audio: " + t.audioTracks.map(\.displayName).joined(separator: ", ")) }
     if !t.subtitleTracks.isEmpty { parts.append("subs: " + t.subtitleTracks.map(\.displayName).joined(separator: ", ")) }

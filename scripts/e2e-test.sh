@@ -26,14 +26,17 @@ check "$WORK/main.mkv" "-show_entries stream=display_aspect_ratio -select_stream
 
 echo "==> MP4 H.264 of main title"
 "$BIN/unspool-cli" "$DVD" --title 1 "$WORK/main.mp4" --quality small
-check "$WORK/main.mp4" "-show_entries stream=codec_name" "h264 aac aac"
+check "$WORK/main.mp4" "-show_entries stream=codec_name -select_streams V" "h264"
+check "$WORK/main.mp4" "-show_entries stream=codec_name -select_streams a" "aac aac"
+check "$WORK/main.mp4" "-show_entries chapter=start_time" "0.000000 19.801000 40.201000"
 
 echo "==> MP4 H.265 of title 2 with hardware encoder"
 "$BIN/unspool-cli" "$DVD" --title 2 "$WORK/extra.mp4" --hevc --hw || echo "(hardware encoder unavailable on this machine — skipped)"
 
 echo "==> MP4 H.265 of title 2 (software)"
 "$BIN/unspool-cli" "$DVD" --title 2 "$WORK/extra-sw.mp4" --hevc
-check "$WORK/extra-sw.mp4" "-show_entries stream=codec_name" "hevc aac"
+check "$WORK/extra-sw.mp4" "-show_entries stream=codec_name -select_streams V" "hevc"
+check "$WORK/extra-sw.mp4" "-show_entries stream=codec_name -select_streams a" "aac"
 check "$WORK/extra-sw.mp4" "-show_entries stream=display_aspect_ratio -select_streams v" "4:3"
 
 echo "All end-to-end checks passed."
