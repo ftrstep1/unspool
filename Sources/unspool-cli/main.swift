@@ -52,8 +52,8 @@ if args.first == "--subtitles" {
         let result = try await engine.run(URL(fileURLWithPath: file), outputFolder: outFolder) { stage in
             switch stage {
             case .preparingAudio: print("Preparing audio…")
-            case .detectingLanguage: print("Detecting language…")
-            case .transcribing(let f, let lang, let tr): print(String(format: "\r%@ %@ %5.1f%%", tr ? "Translating" : "Transcribing", lang, f * 100), terminator: ""); fflush(stdout)
+            case .detectingLanguage(let i, let n): print("Detecting language (sample \(i) of \(n))…")
+            case .transcribing(let p): print(String(format: "\r%@ %@ %5.1f%%", p.translating ? "Translating" : "Transcribing", p.language, p.fraction * 100), terminator: ""); fflush(stdout)
             case .embedding: print("\nAdding subtitles to a copy of the video…")
             }
         }

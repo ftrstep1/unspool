@@ -120,7 +120,8 @@ public enum ProcessRunner {
         inputLimit: Int64? = nil,
         progress: (@Sendable (Int64) -> Void)? = nil,
         onStdoutLine: (@Sendable (String) -> Void)? = nil,
-        onStderrLine: (@Sendable (String) -> Void)? = nil
+        onStderrLine: (@Sendable (String) -> Void)? = nil,
+        timeout: TimeInterval? = nil
     ) async throws -> Result {
         // Writing to a pipe whose reader has exited must not kill the app.
         signal(SIGPIPE, SIG_IGN)
@@ -144,6 +145,10 @@ public enum ProcessRunner {
         let commandLine = ([executable.path] + arguments).map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " ")
         Diagnostics.shared.record("Running \(name)", commandLine)
         let started = Date()
+        // Exit is signalled through terminationHandler rather than waitUntilExit(), which relies on a
+        // run loop and can miss the exit when called from a background thread.
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         do {
             try process.run()
         } catch {
@@ -189,17 +194,38 @@ public enum ProcessRunner {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Result, Error>) in
                 DispatchQueue.global().async {
-                    process.waitUntilExit()
+                    var timedOut = false
+                    if let timeout {
+                        if exited.wait(timeout: .now() + timeout) == .timedOut {
+                            timedOut = true
+                            stop.stop()
+                            process.terminate()
+                            if exited.wait(timeout: .now() + 5) == .timedOut {
+                                kill(process.processIdentifier, SIGKILL)
+                                _ = exited.wait(timeout: .now() + 5)
+                            }
+                        }
+                    } else {
+                        exited.wait()
+                    }
                     stop.stop()
-                    group.wait()
+                    // Readers normally finish at once; don't hang forever if something kept a pipe open.
+                    if group.wait(timeout: .now() + 10) == .timedOut {
+                        Diagnostics.shared.record("\(name): output pipes still open 10 s after exit; continuing")
+                    }
                     let err = String(decoding: errBox.data, as: UTF8.self)
                     let signalled = process.terminationReason == .uncaughtSignal
-                    let how = signalled ? "killed by signal \(process.terminationStatus)" : "exit code \(process.terminationStatus)"
+                    let how = timedOut ? "TIMED OUT after \(Int(timeout ?? 0)) s"
+                        : signalled ? "killed by signal \(process.terminationStatus)" : "exit code \(process.terminationStatus)"
                     var body = "\(how), \(String(format: "%.1f", Date().timeIntervalSince(started))) s"
                     if hasInput { body += ", fed \(fedBox.value) bytes" }
                     if !err.isEmpty { body += "\nstderr:\n" + err }
                     Diagnostics.shared.record("\(name) finished", body)
-                    cont.resume(returning: Result(status: process.terminationStatus, stdout: outBox.data, stderr: err, killedBySignal: signalled))
+                    if timedOut {
+                        cont.resume(throwing: ProcessFailure(tool: name, status: -1, log: "didn’t finish within \(Int(timeout ?? 0)) seconds"))
+                    } else {
+                        cont.resume(returning: Result(status: process.terminationStatus, stdout: outBox.data, stderr: err, killedBySignal: signalled))
+                    }
                 }
             }
         } onCancel: {

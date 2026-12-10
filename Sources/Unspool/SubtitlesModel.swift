@@ -48,6 +48,18 @@ final class SubtitlesModel {
     }
 
     private var task: Task<Void, Never>?
+    /// When each item started its transcription pass, for the time-left estimate.
+    private var transcriptionStarted: [UUID: Date] = [:]
+
+    /// "about 12 min left", once enough of the video is done to estimate.
+    func timeLeft(for id: UUID, fraction: Double) -> String? {
+        guard fraction >= 0.03, fraction < 1, let start = transcriptionStarted[id] else { return nil }
+        let elapsed = Date().timeIntervalSince(start)
+        let remaining = elapsed / fraction * (1 - fraction)
+        if remaining < 90 { return "about a minute left" }
+        let minutes = Int((remaining / 60).rounded())
+        return minutes >= 90 ? String(format: "about %.1f h left", remaining / 3600) : "about \(minutes) min left"
+    }
     private var downloadTask: Task<Void, Never>?
 
     /// Common spoken languages first; Whisper understands ~100.
@@ -152,6 +164,7 @@ final class SubtitlesModel {
                         Task { @MainActor in
                             let m = SubtitlesModel.shared
                             if let i = m.items.firstIndex(where: { $0.id == id }), !m.items[i].state.isFinished {
+                                if case .transcribing = stage, m.transcriptionStarted[id] == nil { m.transcriptionStarted[id] = Date() }
                                 m.items[i].state = .running(stage)
                             }
                         }

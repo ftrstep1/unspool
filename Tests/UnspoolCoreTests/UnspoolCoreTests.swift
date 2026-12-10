@@ -120,4 +120,11 @@ final class UnspoolCoreTests: XCTestCase {
         XCTAssertTrue(args.contains("mpeg4_unpack_bframes"))
         XCTAssertTrue(args.contains("0:1"))
     }
+
+    func testLiveSegmentLineParsing() {
+        let r = SubtitleEngine.parseSegmentLine("[00:43:12.500 --> 00:43:15.250]   Where are you going?")
+        XCTAssertEqual(r?.end ?? 0, 43 * 60 + 15.25, accuracy: 0.001)
+        XCTAssertEqual(r?.text, "Where are you going?")
+        XCTAssertNil(SubtitleEngine.parseSegmentLine("whisper_print_timings: total time"))
+    }
 }

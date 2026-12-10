@@ -137,6 +137,17 @@ struct SubtitleRow: View {
         switch item.state {
         case .waiting:
             Text("Waiting").font(.callout).foregroundStyle(.secondary)
+        case .running(.transcribing(let p)):
+            VStack(alignment: .leading, spacing: 3) {
+                Text(progressLine(p)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                if !p.latestLine.isEmpty {
+                    Text("“\(p.latestLine)”")
+                        .font(.callout.italic())
+                        .foregroundStyle(.primary.opacity(0.8))
+                        .lineLimit(2)
+                        .help("The latest line Whisper wrote")
+                }
+            }
         case .running(let stage):
             Text(describe(stage)).font(.callout).foregroundStyle(.secondary)
         case .done(let r):
@@ -154,8 +165,16 @@ struct SubtitleRow: View {
     @ViewBuilder
     var trailing: some View {
         switch item.state {
-        case .running(.transcribing(let f, _, _)):
-            ProgressView(value: f).frame(width: 140)
+        case .running(.transcribing(let p)):
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(Int(p.fraction * 100))%").font(.title3.monospacedDigit().weight(.semibold))
+                ProgressView(value: p.fraction).frame(width: 160)
+            }
+        case .running(.detectingLanguage(let i, let n)):
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(i) of \(n)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                ProgressView(value: Double(i - 1) / Double(max(n, 1))).frame(width: 160)
+            }
         case .running:
             ProgressView().controlSize(.small)
         case .done:
@@ -174,13 +193,24 @@ struct SubtitleRow: View {
         }
     }
 
+    func progressLine(_ p: TranscriptionProgress) -> String {
+        let name = Locale.current.localizedString(forLanguageCode: p.language)?.capitalized ?? p.language
+        var parts = [p.translating ? "Translating \(name) to English" : "Transcribing \(name)"]
+        if p.duration > 0 { parts.append("at \(Self.clock(p.position)) of \(Self.clock(p.duration))") }
+        if let left = model.timeLeft(for: item.id, fraction: p.fraction) { parts.append(left) }
+        return parts.joined(separator: " · ")
+    }
+
+    static func clock(_ t: Double) -> String {
+        let s = Int(t)
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+
     func describe(_ stage: SubtitleStage) -> String {
         switch stage {
         case .preparingAudio: return "Preparing audio…"
-        case .detectingLanguage: return "Listening for the spoken language…"
-        case .transcribing(let f, let lang, let translating):
-            let name = Locale.current.localizedString(forLanguageCode: lang)?.capitalized ?? lang
-            return translating ? "Translating \(name) to English… \(Int(f * 100))%" : "Transcribing \(name)… \(Int(f * 100))%"
+        case .detectingLanguage(let i, let n): return "Listening for the spoken language (sample \(i) of \(n))…"
+        case .transcribing(let p): return progressLine(p)
         case .embedding: return "Adding subtitles to a copy of the video…"
         }
     }

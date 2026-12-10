@@ -201,10 +201,21 @@ public struct SubtitleResult: Sendable {
     }
 }
 
+public struct TranscriptionProgress: Sendable, Equatable {
+    public var fraction: Double
+    /// How far into the video Whisper has got, in seconds.
+    public var position: Double
+    public var duration: Double
+    /// The most recent line Whisper produced, for a live preview.
+    public var latestLine: String
+    public var language: String
+    public var translating: Bool
+}
+
 public enum SubtitleStage: Sendable, Equatable {
     case preparingAudio
-    case detectingLanguage
-    case transcribing(fraction: Double, language: String, translating: Bool)
+    case detectingLanguage(sample: Int, of: Int)
+    case transcribing(TranscriptionProgress)
     case embedding
 }
 
@@ -276,8 +287,9 @@ public struct SubtitleEngine {
         var language = options.language
         var probability: Double?
         if language == nil {
-            stage(.detectingLanguage)
-            let detected = try await detectLanguage(wav, duration: info.duration, work: work)
+            let detected = try await detectLanguage(wav, duration: info.duration, work: work) { i, n in
+                stage(.detectingLanguage(sample: i, of: n))
+            }
             language = detected.0
             probability = detected.1
         }
@@ -287,9 +299,11 @@ public struct SubtitleEngine {
         // 3. Transcribe (English) or translate straight to English (everything else).
         let base = input.deletingPathExtension().lastPathComponent
         let twoPasses = options.alsoOriginalLanguage && translate
-        let englishCues = try await transcribe(wav, language: lang, translate: translate, work: work, name: "en") { f in
-            let share = twoPasses ? f / 2 : f
-            stage(.transcribing(fraction: share, language: lang, translating: translate))
+        let englishCues = try await transcribe(wav, language: lang, translate: translate, work: work, name: "en",
+                                               duration: info.duration) { p in
+            var p = p
+            if twoPasses { p.fraction /= 2 }
+            stage(.transcribing(p))
         }
         var result = SubtitleResult(detectedLanguage: lang, languageProbability: probability, translated: translate,
                                     cues: englishCues, srtURL: nil, originalSRTURL: nil, embeddedURL: nil,
@@ -301,8 +315,11 @@ public struct SubtitleEngine {
             result.srtURL = srt
         }
         if options.alsoOriginalLanguage && translate {
-            let original = try await transcribe(wav, language: lang, translate: false, work: work, name: lang) { f in
-                stage(.transcribing(fraction: 0.5 + f / 2, language: lang, translating: false))
+            let original = try await transcribe(wav, language: lang, translate: false, work: work, name: lang,
+                                                duration: info.duration) { p in
+                var p = p
+                p.fraction = 0.5 + p.fraction / 2
+                stage(.transcribing(p))
             }
             let srt = uniqueURL(outputFolder.appendingPathComponent("\(base).\(lang).srt"))
             try SRTWriter.srt(original).write(to: srt, atomically: true, encoding: .utf8)
@@ -323,27 +340,49 @@ public struct SubtitleEngine {
 
     // MARK: Steps
 
-    func ffmpeg(_ args: [String]) async throws {
-        let r = try await ProcessRunner.run(tools.ffmpeg, ["-hide_banner", "-nostats", "-loglevel", "error", "-y"] + args)
+    func ffmpeg(_ args: [String], timeout: TimeInterval? = nil) async throws {
+        let r = try await ProcessRunner.run(tools.ffmpeg, ["-nostdin", "-hide_banner", "-nostats", "-loglevel", "error", "-y"] + args,
+                                            timeout: timeout)
         try Task.checkCancellation()
         guard r.status == 0 else { throw ProcessFailure(tool: "ffmpeg", status: r.status, log: r.stderr, killedBySignal: r.killedBySignal) }
     }
 
-    func detectLanguage(_ wav: URL, duration: Double, work: URL) async throws -> (String, Double?) {
+    func detectLanguage(_ wav: URL, duration: Double, work: URL,
+                        sample: @escaping @Sendable (Int, Int) -> Void) async throws -> (String, Double?) {
         let starts: [Double] = duration > 120 ? [0.2, 0.5, 0.8].map { duration * $0 } : [0]
         var scores: [String: Double] = [:]
+        var counted = 0
         for (i, start) in starts.enumerated() {
+            sample(i + 1, starts.count)
             let clip = work.appendingPathComponent("lang\(i).wav")
-            try await ffmpeg(["-ss", String(format: "%.1f", start), "-t", "30", "-i", wav.path, "-c", "copy", clip.path])
-            let r = try await ProcessRunner.run(whisper.whisper, ["-m", ModelStore.path(.largeV3).path, "-f", clip.path,
-                                                                  "-dl", "-t", "\(threads)"] + gpuArgs)
-            try Task.checkCancellation()
-            if let found = Self.parseDetectedLanguage(r.stderr + String(decoding: r.stdout, as: UTF8.self)) {
-                scores[found.0, default: 0] += found.1
+            do {
+                // Each sample normally takes a few seconds; a stuck one is skipped rather than blocking everything.
+                try await ffmpeg(["-ss", String(format: "%.1f", start), "-t", "30", "-i", wav.path, "-c", "copy", clip.path],
+                                 timeout: 60)
+                let r = try await ProcessRunner.run(whisper.whisper, ["-m", ModelStore.path(.largeV3).path, "-f", clip.path,
+                                                                      "-dl", "-t", "\(threads)"] + gpuArgs, timeout: 180)
+                if let found = Self.parseDetectedLanguage(r.stderr + String(decoding: r.stdout, as: UTF8.self)) {
+                    scores[found.0, default: 0] += found.1
+                    counted += 1
+                }
+            } catch {
+                try Task.checkCancellation()
+                Diagnostics.shared.record("Language sample \(i + 1) skipped", String(describing: error))
             }
+            try Task.checkCancellation()
         }
         guard let best = scores.max(by: { $0.value < $1.value }) else { return ("en", nil) }
-        return (best.key, best.value / Double(starts.count))
+        return (best.key, best.value / Double(max(counted, 1)))
+    }
+
+    /// Parses whisper-cli's live output line "[00:01:02.000 --> 00:01:05.500]  text".
+    static func parseSegmentLine(_ line: String) -> (end: Double, text: String)? {
+        guard line.hasPrefix("["), let arrow = line.range(of: " --> "), let close = line.range(of: "]") else { return nil }
+        let endStamp = line[arrow.upperBound..<close.lowerBound]
+        let parts = endStamp.split(separator: ":")
+        guard parts.count == 3, let h = Double(parts[0]), let m = Double(parts[1]), let sec = Double(parts[2]) else { return nil }
+        let text = line[close.upperBound...].trimmingCharacters(in: .whitespaces)
+        return (h * 3600 + m * 60 + sec, text)
     }
 
     static func parseDetectedLanguage(_ log: String) -> (String, Double)? {
@@ -354,24 +393,36 @@ public struct SubtitleEngine {
         return (String(log[r1]), p)
     }
 
-    func transcribe(_ wav: URL, language: String, translate: Bool, work: URL, name: String,
-                    progress: @escaping @Sendable (Double) -> Void) async throws -> [SubtitleCue] {
+    func transcribe(_ wav: URL, language: String, translate: Bool, work: URL, name: String, duration: Double,
+                    progress: @escaping @Sendable (TranscriptionProgress) -> Void) async throws -> [SubtitleCue] {
         let outBase = work.appendingPathComponent("whisper-\(name)")
         var args = ["-m", ModelStore.path(.largeV3).path, "-f", wav.path, "-l", language,
                     "-t", "\(threads)", "-bs", "5", "-bo", "5", "-ojf", "-of", outBase.path, "-pp", "-np"] + gpuArgs
         if translate { args.append("-tr") }
         if ModelStore.isInstalled(.vad) { args += ["--vad", "-vm", ModelStore.path(.vad).path] }
-        let r = try await ProcessRunner.run(whisper.whisper, args, onStderrLine: { line in
+        let state = ProgressState(TranscriptionProgress(fraction: 0, position: 0, duration: duration, latestLine: "",
+                                                        language: language, translating: translate))
+        let r = try await ProcessRunner.run(whisper.whisper, args, onStdoutLine: { line in
+            // Live segments: how far into the video we are, plus the newest line.
+            guard let seg = Self.parseSegmentLine(line) else { return }
+            progress(state.update { p in
+                p.position = max(p.position, seg.end)
+                if !seg.text.isEmpty, !seg.text.hasPrefix("[") { p.latestLine = seg.text }
+                if duration > 0 { p.fraction = max(p.fraction, min(p.position / duration, 0.999)) }
+            })
+        }, onStderrLine: { line in
             if let range = line.range(of: "progress = ") {
                 let n = line[range.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: " %"))
-                if let v = Double(n) { progress(min(v / 100, 0.999)) }
+                if let v = Double(n) {
+                    progress(state.update { p in p.fraction = max(p.fraction, min(v / 100, 0.999)) })
+                }
             }
         })
         try Task.checkCancellation()
         guard r.status == 0 else { throw ProcessFailure(tool: "whisper", status: r.status, log: r.stderr, killedBySignal: r.killedBySignal) }
         let json = try Data(contentsOf: outBase.appendingPathExtension("json"))
         let segments = WhisperJSON.parse(json)
-        progress(1)
+        progress(state.update { p in p.fraction = 1; p.position = duration })
         return SRTWriter.cues(from: segments, expectEnglish: translate || language == "en", sourceLanguage: language)
     }
 
@@ -405,6 +456,18 @@ public struct SubtitleEngine {
             n += 1
         }
         return candidate
+    }
+}
+
+/// Thread-safe holder for the latest progress (stdout and stderr are read on different threads).
+final class ProgressState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: TranscriptionProgress
+    init(_ v: TranscriptionProgress) { value = v }
+    func update(_ change: (inout TranscriptionProgress) -> Void) -> TranscriptionProgress {
+        lock.lock(); defer { lock.unlock() }
+        change(&value)
+        return value
     }
 }
 
