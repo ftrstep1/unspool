@@ -175,9 +175,6 @@ public struct Converter {
 
         let palette = title.subtitlePalette?.map { String(format: "%06x", $0) }.joined(separator: ",")
         let keepSubs = options.includeSubtitles && !options.format.reencodes
-        if keepSubs, let palette { a += ["-palette:s", palette] }
-
-        a += ["-f", "mpeg", "-i", "pipe:0", "-f", "ffmetadata", "-i", metadataFile.path]
 
         // Audio and subtitles in disc menu order; anything the menu doesn't list goes last.
         func ordered(_ type: String, _ known: [Int]) -> [ProbedStream] {
@@ -187,6 +184,12 @@ public struct Converter {
         }
         let audio = ordered("audio", title.audioTracks.map(\.ffmpegStreamID))
         let subs = keepSubs ? ordered("subtitle", title.subtitleTracks.map(\.ffmpegStreamID)) : []
+
+        // The palette is a subtitle-decoder option. Newer ffmpeg refuses to start if it's given
+        // and no subtitle stream uses it, so only pass it when subtitles are actually converted.
+        if !subs.isEmpty, let palette { a += ["-palette:s", palette] }
+
+        a += ["-f", "mpeg", "-i", "pipe:0", "-f", "ffmetadata", "-i", metadataFile.path]
 
         a += ["-map", "0:i:\(hex(video.id))"]
         for s in audio { a += ["-map", "0:i:\(hex(s.id))"] }

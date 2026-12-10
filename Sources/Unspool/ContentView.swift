@@ -21,7 +21,16 @@ struct ContentView: View {
             return true
         } isTargeted: { dropTargeted = $0 }
         .overlay(alignment: .top) {
-            if model.tools == nil { MissingFFmpegBanner() }
+            if model.tools == nil {
+                MissingFFmpegBanner()
+            } else if Diagnostics.isTranslated {
+                Label("This is the Intel version running on an Apple Silicon Mac. Download Unspool-arm64.zip instead for faster conversions.",
+                      systemImage: "info.circle.fill")
+                    .font(.callout)
+                    .padding(8)
+                    .frame(maxWidth: .infinity)
+                    .background(.blue.opacity(0.15))
+            }
         }
         .overlay(alignment: .bottom) {
             if let toast = model.toast {

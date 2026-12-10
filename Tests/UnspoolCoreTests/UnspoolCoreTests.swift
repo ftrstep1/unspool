@@ -38,6 +38,30 @@ final class UnspoolCoreTests: XCTestCase {
         XCTAssertEqual(DVDScanner.yCrCbToRGB(y: 16, cr: 128, cb: 128), 0x101010)
     }
 
+    /// Regression: a disc with a subtitle palette but no subtitle streams made ffmpeg 9 refuse to start
+    /// ("palette:s is not a decoding option").
+    func testPaletteOnlyPassedWhenSubtitlesAreMapped() throws {
+        var w: [String] = []
+        var title = try DVDScanner.parseTitles(VideoTSDirectory(url: try fixture()), warnings: &w)[0]
+        XCTAssertNotNil(title.subtitlePalette)
+        let tools = FFmpegTools(ffmpeg: URL(fileURLWithPath: "/bin/ffmpeg"), ffprobe: URL(fileURLWithPath: "/bin/ffprobe"))
+        let converter = Converter(tools: tools, options: ConversionOptions())
+        let video = ProbedStream(id: 0x1E0, type: "video", codec: "mpeg2video", channels: nil)
+        let audio = ProbedStream(id: 0x80, type: "audio", codec: "ac3", channels: 2)
+        let sub = ProbedStream(id: 0x20, type: "subtitle", codec: "dvd_subtitle", channels: nil)
+        let meta = URL(fileURLWithPath: "/tmp/m.txt"), out = URL(fileURLWithPath: "/tmp/o.mkv")
+
+        let withSubs = converter.arguments(title: title, video: video, streams: [video, audio, sub], metadataFile: meta, output: out)
+        XCTAssertTrue(withSubs.contains("-palette:s"))
+
+        let noSubStream = converter.arguments(title: title, video: video, streams: [video, audio], metadataFile: meta, output: out)
+        XCTAssertFalse(noSubStream.contains { $0.hasPrefix("-palette") })
+
+        title.subtitleTracks = []
+        let noSubTracks = converter.arguments(title: title, video: video, streams: [video, audio], metadataFile: meta, output: out)
+        XCTAssertFalse(noSubTracks.contains { $0.hasPrefix("-palette") })
+    }
+
     func testProbeParsing() {
         let json = #"{"streams":[{"codec_type":"data","id":"0x1bf"},{"codec_name":"mpeg2video","codec_type":"video","id":"0x1e0"},{"codec_name":"ac3","codec_type":"audio","id":"0x80","channels":6}]}"#
         let s = Converter.parseProbe(Data(json.utf8))

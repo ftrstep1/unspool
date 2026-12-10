@@ -146,7 +146,7 @@ public final class Diagnostics: @unchecked Sendable {
         #endif
     }
 
-    static var isTranslated: Bool {
+    public static var isTranslated: Bool {
         #if canImport(Darwin)
         var value: Int32 = 0
         var size = MemoryLayout<Int32>.size
