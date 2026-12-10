@@ -143,7 +143,7 @@ final class SubtitlesModel {
             defer { ProcessInfo.processInfo.endActivity(activity) }
             for item in queue {
                 let id = item.id
-                func set(_ s: SubtitleJobState) { if let i = items.firstIndex(where: { $0.id == id }) { items[i].state = s } }
+                @MainActor func set(_ s: SubtitleJobState) { if let i = items.firstIndex(where: { $0.id == id }) { items[i].state = s } }
                 if Task.isCancelled { set(.cancelled); continue }
                 set(.running(.preparingAudio))
                 let folder = Self.outputFolder(for: item.url)

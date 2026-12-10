@@ -255,7 +255,7 @@ final class AppModel {
             defer { ProcessInfo.processInfo.endActivity(activity) }
             for item in queue {
                 let id = item.id
-                func set(_ s: JobState) { if let i = files.firstIndex(where: { $0.id == id }) { files[i].state = s } }
+                @MainActor func set(_ s: JobState) { if let i = files.firstIndex(where: { $0.id == id }) { files[i].state = s } }
                 if Task.isCancelled { set(.cancelled); continue }
                 set(.converting(0))
                 do {
