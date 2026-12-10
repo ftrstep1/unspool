@@ -1,0 +1,67 @@
+<p align="center"><img src="Resources/AppIcon-1024.png" width="160" alt="Unspool icon"></p>
+
+# Unspool
+
+A small personal Mac app that turns a DVD's `VIDEO_TS` folder into a single video file.
+
+- **Drop a VIDEO_TS folder** (or the folder/disc containing it) on the window or the Dock icon.
+- It reads the disc's index, lists every title with its length, chapters, audio and subtitle languages, and **selects the main (longest) title** for you. Tick more titles to convert them too; each becomes its own file.
+- **MKV · Original quality** (default): copies the video and every audio and subtitle track without re-encoding, with chapters, language tags, the correct aspect ratio and the disc's subtitle colours. Fast, about as long as copying the files.
+- **MP4 · H.264 / H.265**: re-encodes for phones and TVs, with deinterlacing (home video is usually interlaced) and an optional hardware encoder. DVD subtitles can't go in MP4, so they're left out.
+
+Made for home-made, unencrypted DVDs. It doesn't decrypt commercial discs.
+
+## Install
+
+### Easiest: download a build
+
+Open the [latest release](../../releases/tag/latest) and download **Unspool-arm64.zip** for Apple Silicon Macs (M1 and newer) or **Unspool-x86_64.zip** for Intel Macs. Unzip it and drag **Unspool** into Applications.
+
+Because this is a personal app that isn't notarized by Apple, macOS blocks it the first time. Either:
+
+- open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to the Unspool message, or
+- run this once in Terminal: `xattr -dr com.apple.quarantine /Applications/Unspool.app`
+
+### Or build it yourself
+
+You need macOS 14 (Sonoma) or newer and Apple's free command line tools. Xcode itself isn't required.
+
+```bash
+xcode-select --install          # once, if you don't have the tools yet
+git clone https://github.com/ftrstep1/unspool.git
+cd unspool
+./build.sh --install            # builds and copies Unspool.app to /Applications
+```
+
+`build.sh` downloads static ffmpeg and ffprobe builds for your Mac from [ffmpeg.martin-riedl.de](https://ffmpeg.martin-riedl.de) (once, cached in `vendor/`) and bundles them inside the app, so nothing else needs installing. Apps you build yourself aren't quarantined, so they open straight away.
+
+You can also open `Package.swift` in Xcode to edit and run the app there. When run that way it uses ffmpeg from Homebrew (`brew install ffmpeg`) or from the folder in the `UNSPOOL_FFMPEG_DIR` environment variable.
+
+## Command line
+
+The app includes a command-line version:
+
+```bash
+CLI=/Applications/Unspool.app/Contents/Resources/bin/unspool-cli
+$CLI /Volumes/MY_DVD                         # list titles
+$CLI ~/Movies/Wedding/VIDEO_TS --main Wedding.mkv
+$CLI ~/Movies/Wedding/VIDEO_TS --title 3 Speech.mp4 --hevc --quality high
+```
+
+Options: `--main`, `--title N`, `--hevc`, `--hw` (hardware encoder), `--no-subs`, `--quality high|balanced|small`, `--deinterlace auto|always|off`. The output's extension (`.mkv` or `.mp4`) picks the format.
+
+## How it works
+
+Unspool doesn't depend on libdvdread. It parses the IFO files itself (`Sources/UnspoolCore/IFOParser.swift`) to find each title's cells, chapters, audio/subtitle streams and subtitle palette. Then it streams exactly those sectors out of the VOB files, in play order, into ffmpeg (`TitleStream.swift`, `Converter.swift`). That handles titles split across several VOB files, timestamp resets between cells, multi-angle titles (angle 1 is kept) and DVD-recorder discs with lots of short titles. If a disc's IFO files are damaged, it tries the `.BUP` backups. If those fail too, it falls back to converting each title set's VOBs in order, without chapters.
+
+- MKV remux: video and AC-3/DTS/MPEG audio copied as they are; LPCM audio converted to FLAC (lossless), since MKV can't hold DVD LPCM; subtitles re-encoded losslessly with the disc's palette so the colours are right.
+- MP4: H.264 (x264, CRF 18/20/23) or H.265 (x265, CRF 20/23/26), or Apple VideoToolbox when "hardware encoder" is on; AAC audio; `bwdif` deinterlacing.
+
+## Development
+
+```bash
+swift test                                   # unit tests (IFO parsing against a real authored disc)
+./build.sh && scripts/e2e-test.sh build/Unspool.app   # needs: brew install dvdauthor
+```
+
+Every push to `main` is built and tested on GitHub's Macs (`.github/workflows/build.yml`), and the zips are published to the `latest` release.

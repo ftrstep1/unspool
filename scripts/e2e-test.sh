@@ -1,0 +1,39 @@
+#!/bin/bash
+# End-to-end check: author a test DVD, convert it with the built app's CLI, verify the results.
+# Usage: scripts/e2e-test.sh build/Unspool.app
+set -euo pipefail
+APP="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+BIN="$APP/Contents/Resources/bin"
+WORK="$(mktemp -d)"
+"$(dirname "$0")/make-test-dvd.sh" "$BIN/ffmpeg" "$WORK" >/dev/null
+DVD="$WORK/DVD"
+
+echo "==> Listing titles"
+"$BIN/unspool-cli" "$DVD"
+
+check() { # <file> <ffprobe entries> <expected>
+  local got; got="$("$BIN/ffprobe" -v error $2 -of csv=p=0 "$1" | tr '\n' ' ' | sed 's/ *$//')"
+  if [[ "$got" != "$3" ]]; then echo "FAIL $1 [$2]: got '$got' expected '$3'"; exit 1; fi
+  echo "ok   $(basename "$1"): $3"
+}
+
+echo "==> MKV remux of main title"
+"$BIN/unspool-cli" "$DVD" --main "$WORK/main.mkv"
+check "$WORK/main.mkv" "-show_entries stream=codec_name" "mpeg2video ac3 ac3 dvd_subtitle"
+check "$WORK/main.mkv" "-show_entries stream_tags=language -select_streams a" "eng fra"
+check "$WORK/main.mkv" "-show_entries chapter=start_time" "0.000000 19.801000 40.201000"
+check "$WORK/main.mkv" "-show_entries stream=display_aspect_ratio -select_streams v" "16:9"
+
+echo "==> MP4 H.264 of main title"
+"$BIN/unspool-cli" "$DVD" --title 1 "$WORK/main.mp4" --quality small
+check "$WORK/main.mp4" "-show_entries stream=codec_name" "h264 aac aac"
+
+echo "==> MP4 H.265 of title 2 with hardware encoder"
+"$BIN/unspool-cli" "$DVD" --title 2 "$WORK/extra.mp4" --hevc --hw || echo "(hardware encoder unavailable on this machine — skipped)"
+
+echo "==> MP4 H.265 of title 2 (software)"
+"$BIN/unspool-cli" "$DVD" --title 2 "$WORK/extra-sw.mp4" --hevc
+check "$WORK/extra-sw.mp4" "-show_entries stream=codec_name" "hevc aac"
+check "$WORK/extra-sw.mp4" "-show_entries stream=display_aspect_ratio -select_streams v" "4:3"
+
+echo "All end-to-end checks passed."

@@ -1,0 +1,7 @@
+.build/
+.swiftpm/
+build/
+vendor/
+*.mkv
+*.mp4
+.DS_Store
