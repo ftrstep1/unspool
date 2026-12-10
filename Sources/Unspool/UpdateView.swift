@@ -8,11 +8,11 @@ struct UpdateButton: View {
         Button {
             model.showUpdateSheet = true
         } label: {
-            Label("Update Available", systemImage: "arrow.down.circle.fill")
+            Label("New Version Available", systemImage: "arrow.down.circle.fill")
                 .labelStyle(.titleAndIcon)
         }
         .tint(.accentColor)
-        .help("A newer version of Unspool is ready to install")
+        .help("A newer version of Unspool is available to download")
     }
 }
 
@@ -39,15 +39,8 @@ struct UpdateSheet: View {
                 Text("There’s nothing new to install.")
             case .available(let info):
                 details(info)
-                if model.isConverting {
-                    Text("Finish or cancel the current conversion first.").font(.callout).foregroundStyle(.orange)
-                }
-            case .installing(let info):
-                details(info)
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("\(model.installStep) Unspool will reopen by itself.")
-                }
+                Text("Download Unspool-\(Updater.isAppleSiliconMac ? "arm64" : "x86_64").zip, unzip it, and drag Unspool into Applications (choose Replace).")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
             case .failed(let message):
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
@@ -59,12 +52,9 @@ struct UpdateSheet: View {
                 switch model.updateState {
                 case .available:
                     Button("Later") { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button("Install and Relaunch") { model.installUpdate() }
+                    Button("Open Download Page") { model.openDownloadPage() }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(model.isConverting)
-                case .installing:
-                    Button("Cancel") { model.cancelUpdateInstall() }.keyboardShortcut(.cancelAction)
                 case .failed:
                     Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                     Button("Try Again") { model.checkForUpdates(userInitiated: true) }
@@ -80,7 +70,7 @@ struct UpdateSheet: View {
 
     var headline: String {
         switch model.updateState {
-        case .available(let info), .installing(let info):
+        case .available(let info):
             return "Unspool \(info.version) is available"
         case .upToDate: return "Unspool is up to date"
         case .failed: return "Couldn’t check for updates"

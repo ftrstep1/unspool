@@ -25,7 +25,6 @@ enum UpdateState: Equatable {
     case checking
     case upToDate
     case available(UpdateInfo)
-    case installing(UpdateInfo)
     case failed(String)
 }
 
@@ -74,8 +73,6 @@ final class AppModel {
     var toast: String?
     var updateState: UpdateState = .idle
     var showUpdateSheet = false
-    var installStep = ""
-    private var installTask: Task<Void, Never>?
     var isCollectingDiagnostics = false
 
     init() {
@@ -353,7 +350,7 @@ final class AppModel {
 
     var availableUpdate: UpdateInfo? {
         switch updateState {
-        case .available(let info), .installing(let info): return info
+        case .available(let info): return info
         default: return nil
         }
     }
@@ -361,7 +358,6 @@ final class AppModel {
     /// `userInitiated` shows the result even when there's nothing new; the automatic check at launch stays quiet.
     func checkForUpdates(userInitiated: Bool) {
         if case .checking = updateState { return }
-        if case .installing = updateState { return }
         updateState = .checking
         if userInitiated { showUpdateSheet = true }
         Task {
@@ -378,33 +374,9 @@ final class AppModel {
         }
     }
 
-    func installUpdate() {
-        guard case .available(let info) = updateState, !isConverting else { return }
-        updateState = .installing(info)
-        installStep = "Downloading…"
-        installTask = Task {
-            do {
-                let zip = try await Updater.download(info, token: nil)
-                try Task.checkCancellation()
-                installStep = "Unpacking…"
-                let app = try await Task.detached { try Updater.extract(zip) }.value
-                try Task.checkCancellation()
-                installStep = "Restarting Unspool…"
-                try AppInstaller.installAndRelaunch(app)
-            } catch is CancellationError {
-                updateState = .available(info)
-            } catch {
-                if Task.isCancelled { updateState = .available(info); return }
-                Diagnostics.shared.record("Update install failed", String(describing: error))
-                updateState = .failed(error.localizedDescription)
-            }
-        }
-    }
-
-    func cancelUpdateInstall() {
-        installTask?.cancel()
-        installTask = nil
-        if case .installing(let info) = updateState { updateState = .available(info) }
+    func openDownloadPage() {
+        NSWorkspace.shared.open(Updater.releasePage)
+        showUpdateSheet = false
     }
 
     // MARK: - Diagnostics

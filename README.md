@@ -57,9 +57,9 @@ You can also open `Package.swift` in Xcode to edit and run the app there. When r
 
 ## Updates
 
-Unspool checks this repository's `latest` release each time it opens. When there's a newer build, an **Update Available** button appears at the top of the window. Click it, then **Install and Relaunch**: Unspool downloads the right zip for your Mac (Apple Silicon or Intel), replaces itself and reopens. You can also check any time with **Unspool → Check for Updates…**.
+Unspool checks this repository's `latest` release when it opens. If there's a newer build, a **New Version Available** button appears. It opens the release page, where you download the zip and drag Unspool into Applications, choosing Replace. You can also check from **Unspool → Check for Updates…**.
 
-Each build's number is the time of its commit (UTC, `YYYYMMDDHHMM`), which is how the app knows whether the release is newer. Updates need the repository to be public.
+The app doesn't install updates itself. macOS doesn't allow apps that aren't signed with a paid Apple Developer ID to replace apps in Applications.
 
 ## When something goes wrong
 

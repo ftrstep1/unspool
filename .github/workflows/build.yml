@@ -44,7 +44,7 @@ jobs:
           UNSPOOL_WHISPER_CPU: "1"
         run: scripts/subtitle-test.sh build/Unspool.app
 
-      - name: Updater test (download + unpack the current release)
+      - name: Update check test
         if: matrix.arch == 'arm64'
         env:
           UNSPOOL_GITHUB_TOKEN: ${{ github.token }}

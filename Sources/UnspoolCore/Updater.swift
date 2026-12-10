@@ -41,6 +41,7 @@ public enum UpdateError: LocalizedError, Equatable {
 
 public enum Updater {
     public static let repository = "ftrstep1/unspool"
+    public static let releasePage = URL(string: "https://github.com/ftrstep1/unspool/releases/tag/latest")!
 
     /// Build number of the running app (commit time as YYYYMMDDHHMM), 0 when unknown.
     public static var currentBuild: Int {
@@ -122,68 +123,4 @@ public enum Updater {
         return UpdateInfo(version: version, build: build, notes: notes, assetName: assetName, assetAPIURL: url, size: size)
     }
 
-    /// Downloads the release zip. GitHub answers the asset request with a redirect to a
-    /// pre-signed storage URL, which must be fetched *without* the GitHub token.
-    public static func download(_ info: UpdateInfo, token: String?) async throws -> URL {
-        let noRedirect = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
-        defer { noRedirect.finishTasksAndInvalidate() }
-        let (_, response) = try await noRedirect.data(for: request(info.assetAPIURL, token: token, accept: "application/octet-stream"))
-        guard let http = response as? HTTPURLResponse else { throw UpdateError.http(0) }
-
-        let fileURL: URL
-        if (300...399).contains(http.statusCode), let location = http.value(forHTTPHeaderField: "Location"), let target = URL(string: location) {
-            var r = URLRequest(url: target, timeoutInterval: 300)
-            r.setValue("Unspool-Updater", forHTTPHeaderField: "User-Agent")
-            let (tmp, resp) = try await URLSession.shared.download(for: r)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            guard code == 200 else { throw UpdateError.http(code) }
-            fileURL = tmp
-        } else if http.statusCode == 200 {
-            let (tmp, _) = try await URLSession.shared.download(for: request(info.assetAPIURL, token: token, accept: "application/octet-stream"))
-            fileURL = tmp
-        } else if http.statusCode == 401 || http.statusCode == 404 {
-            throw (token ?? ProcessInfo.processInfo.environment["UNSPOOL_GITHUB_TOKEN"] ?? "").isEmpty ? UpdateError.needsToken : UpdateError.badToken
-        } else {
-            throw UpdateError.http(http.statusCode)
-        }
-
-        let dir = try stagingDirectory()
-        let zip = dir.appendingPathComponent(info.assetName)
-        try? FileManager.default.removeItem(at: zip)
-        try FileManager.default.moveItem(at: fileURL, to: zip)
-        Diagnostics.shared.record("Downloaded update build \(info.build)", zip.path)
-        return zip
-    }
-
-    /// Unzips the download with ditto and returns the Unspool.app inside it.
-    public static func extract(_ zip: URL) throws -> URL {
-        let out = zip.deletingLastPathComponent().appendingPathComponent("extracted")
-        try? FileManager.default.removeItem(at: out)
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        p.arguments = ["-x", "-k", zip.path, out.path]
-        try p.run()
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else { throw UpdateError.install("the download couldn’t be unzipped") }
-        let app = out.appendingPathComponent("Unspool.app")
-        guard let bundle = Bundle(url: app), bundle.bundleIdentifier == "personal.unspool" else {
-            throw UpdateError.install("the download doesn’t contain Unspool")
-        }
-        return app
-    }
-
-    static func stagingDirectory() throws -> URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
-        let dir = base.appendingPathComponent("Unspool/Update")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-}
-
-final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
 }

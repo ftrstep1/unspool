@@ -17,15 +17,11 @@ func fail(_ message: String) -> Never {
 
 var args = Array(CommandLine.arguments.dropFirst())
 
-// unspool-cli --update-test : check the latest release, download it and unpack it (no install).
+// unspool-cli --update-test : check that the latest release can be read.
 if args.first == "--update-test" {
     do {
         guard let info = try await Updater.check(token: nil, currentBuild: -1) else { fail("no release found") }
         print("Latest: Unspool \(info.version) build \(info.build), \(info.assetName), \(info.size) bytes")
-        let zip = try await Updater.download(info, token: nil)
-        let app = try Updater.extract(zip)
-        let bundle = Bundle(url: app)
-        print("Unpacked \(app.path) (\(bundle?.bundleIdentifier ?? "?"), build \(bundle?.infoDictionary?["CFBundleVersion"] ?? "?"))")
         exit(0)
     } catch {
         fail("update test failed: \(error.localizedDescription)")
