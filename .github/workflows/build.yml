@@ -15,7 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         arch: [arm64, x86_64]
-    runs-on: macos-15
+    # James's own Mac (self-hosted runner labelled unspool-mac, set up with scripts/setup-mac-runner.sh)
+    # builds pushes and this repo's own PRs. PRs from forks never run there: they use GitHub's Macs.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'unspool-mac' || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
 
