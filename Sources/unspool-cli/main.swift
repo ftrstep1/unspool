@@ -68,6 +68,57 @@ if args.first == "--subtitles" {
     }
 }
 
+// unspool-cli --tracks <file.mkv>                                       list tracks
+// unspool-cli --tracks <file.mkv> --keep 1,3,4 [--default-audio 1] [--default-sub 4|none] <out.mkv>
+if args.first == "--tracks" {
+    args.removeFirst()
+    let usage = "usage: unspool-cli --tracks <file.mkv> [--keep 1,3,4 [--default-audio N] [--default-sub N|none] <out.mkv>]"
+    guard let file = args.first else { fail(usage) }
+    guard let tools = FFmpegTools.locate() else { fail("ffmpeg not found") }
+    let editor = TrackEditor(tools: tools)
+    let info: TrackFile
+    do { info = try await editor.probe(URL(fileURLWithPath: file)) } catch { fail("couldn’t read \(file): \(error.localizedDescription)") }
+    var keep: Set<Int>?
+    var selection = TrackSelection(keepingEverythingIn: info)
+    var out: URL?
+    var j = 1
+    while j < args.count {
+        switch args[j] {
+        case "--keep":
+            j += 1
+            keep = Set(args[j].split(separator: ",").compactMap { Int($0) })
+        case "--default-audio": j += 1; selection.defaultAudio = Int(args[j])
+        case "--default-sub": j += 1; selection.defaultSubtitle = Int(args[j])
+        default:
+            if args[j].hasPrefix("-") { fail("unknown option \(args[j])\n\(usage)") }
+            out = URL(fileURLWithPath: args[j])
+        }
+        j += 1
+    }
+    guard let keep, let out else {
+        for t in info.tracks {
+            var line = "  #\(t.index)  \(t.type.padding(toLength: 10, withPad: " ", startingAt: 0))"
+            if t.type == "audio" || t.type == "subtitle" { line += "  \(t.language ?? "und")  \(t.languageName)  \(t.formatDescription)" }
+            else { line += "  \(t.formatDescription)" }
+            if let title = t.title { line += "  “\(title)”" }
+            if t.isDefault { line += "  [default]" }
+            for f in t.flags { line += "  [\(f)]" }
+            print(line)
+        }
+        exit(0)
+    }
+    selection.keep = keep
+    do {
+        let saved = try await editor.save(info, selection: selection, to: out) { p in
+            print(String(format: "\r%5.1f%%", p * 100), terminator: ""); fflush(stdout)
+        }
+        print("\nSaved \(saved.path)")
+        exit(0)
+    } catch {
+        fail("saving failed: \(error.localizedDescription)")
+    }
+}
+
 if args.first == "--download-models" {
     do {
         try await ModelStore.installAll { p in print(String(format: "\r%5.1f%%", p * 100), terminator: ""); fflush(stdout) }

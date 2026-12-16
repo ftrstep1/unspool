@@ -2,10 +2,11 @@
 
 # Unspool
 
-A small personal Mac app with two tabs:
+A small personal Mac app with three tabs:
 
 - **Convert**: turns a DVD's `VIDEO_TS` folder, an unencrypted Blu-ray/AVCHD `BDMV` folder (e.g. a MakeMKV backup), or old video files (AVI, MPG, WMV, MOV, FLV…), into a modern MKV or MP4.
 - **Subtitles**: makes English subtitles for any video, whatever language is spoken, entirely on your Mac.
+- **Tracks**: removes audio languages and subtitles you don't need from an MKV.
 
 ## Convert
 
@@ -28,6 +29,15 @@ Drop videos (MP4, MKV, AVI, …) on the Subtitles tab and click **Create Subtitl
 - A voice-detection model (Silero VAD) skips music and silence, which is where Whisper tends to invent lines.
 - Output: `Movie.en.srt` next to the video (VLC, IINA, Plex and Infuse pick it up automatically) and/or a copy of the video with an English subtitle track added.
 - **Accuracy report**: for every video you get the detected language and how sure it was, the share of lines Whisper was confident about, and a list of timestamps worth checking (low confidence, or a line that may not have come out in English).
+
+## Tracks
+
+Drop an MKV on the Tracks tab. Every audio and subtitle track is listed with its language, format (Dolby Digital 5.1, DTS-HD Master Audio, PGS…), title and flags (Default, Forced, SDH, Commentary).
+
+- Untick what you don't want, or use **Keep only** to keep one language in a click. Video, chapters, fonts and cover art are always kept.
+- Choose which audio track **plays first** and which subtitles (if any) are **shown automatically**. If you remove the default audio track, the first one left becomes the default.
+- **Save Copy** writes `Movie (edited).mkv` next to the original. Or tick **Replace the original**: the new file takes the original's name and the original goes to the Trash.
+- Nothing is re-encoded, so saving takes about as long as copying the file and the quality is identical. It needs free space for one more copy of the file.
 
 ## Install
 
@@ -75,6 +85,8 @@ $CLI /Volumes/MY_DVD                         # list titles
 $CLI ~/Movies/Wedding/VIDEO_TS --main Wedding.mkv
 $CLI ~/Movies/Wedding/VIDEO_TS --title 3 Speech.mp4 --hevc --quality high
 ```
+
+Tracks: `$CLI --tracks Movie.mkv` lists the tracks with their numbers; `$CLI --tracks Movie.mkv --keep 1,3,5 [--default-audio 1] [--default-sub 5|none] Out.mkv` keeps only those audio/subtitle tracks.
 
 Options: `--main`, `--title N`, `--diagnostics` (print the diagnostics report), `--hevc`, `--hw` (hardware encoder), `--no-subs`, `--quality high|balanced|small`, `--deinterlace auto|always|off`. The output's extension (`.mkv` or `.mp4`) picks the format.
 

@@ -70,6 +70,27 @@ check "$WORK/bd.mp4" "-show_entries chapter=start_time" "0.000000 6.000000 12.00
 "$BIN/unspool-cli" "$BD" --playlist 00001 "$WORK/bd-extra.mkv"
 check "$WORK/bd-extra.mkv" "-show_entries stream=codec_name" "h264 ac3 ac3"
 
+echo "==> Tracks: remove audio and subtitles from an MKV"
+"$(dirname "$0")/make-test-mkv.sh" "$BIN/ffmpeg" "$WORK/tracks.mkv"
+"$BIN/unspool-cli" --tracks "$WORK/tracks.mkv" | tee "$WORK/tracks.txt"
+grep -q "#2  audio .*fre  French" "$WORK/tracks.txt" || { echo "FAIL: French audio not listed"; exit 1; }
+grep -q "Director's commentary.*\[Commentary\]" "$WORK/tracks.txt" || { echo "FAIL: commentary not flagged"; exit 1; }
+# Keep English audio + commentary, English + Spanish subtitles; show English subtitles by default.
+"$BIN/unspool-cli" --tracks "$WORK/tracks.mkv" --keep 1,3,4,6 --default-sub 4 "$WORK/tracks-out.mkv"
+check "$WORK/tracks-out.mkv" "-show_entries stream=codec_type" "video audio audio subtitle subtitle"
+check "$WORK/tracks-out.mkv" "-show_entries stream_tags=language -select_streams a" "eng eng"
+check "$WORK/tracks-out.mkv" "-show_entries stream_tags=language -select_streams s" "eng spa"
+check "$WORK/tracks-out.mkv" "-show_entries stream_disposition=default -select_streams a" "1 0"
+check "$WORK/tracks-out.mkv" "-show_entries stream_disposition=comment -select_streams a" "0 1"
+check "$WORK/tracks-out.mkv" "-show_entries stream_disposition=default -select_streams s" "1 0"
+# Removing the default audio track moves "default" to the first one kept; no subtitles left on by default.
+"$BIN/unspool-cli" --tracks "$WORK/tracks.mkv" --keep 2,5 --default-sub none "$WORK/tracks-fr.mkv"
+check "$WORK/tracks-fr.mkv" "-show_entries stream_tags=language -select_streams a" "fre"
+check "$WORK/tracks-fr.mkv" "-show_entries stream_disposition=default -select_streams a" "1"
+check "$WORK/tracks-fr.mkv" "-show_entries stream_disposition=default,forced -select_streams s" "0,1"
+cmp -s "$WORK/tracks.mkv" "$WORK/tracks-fr.mkv" && { echo "FAIL: output identical to input"; exit 1; }
+echo "ok   original left untouched: $(test -f "$WORK/tracks.mkv" && echo yes)"
+
 echo "==> Quarantined ffmpeg + diagnostics report"
 for t in ffmpeg ffprobe; do xattr -w com.apple.quarantine "0081;00000000;Safari;" "$BIN/$t"; done
 "$BIN/unspool-cli" "$DVD" --title 2 "$WORK/q.mkv" --diagnostics > "$WORK/report.txt"

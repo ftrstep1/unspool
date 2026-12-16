@@ -18,7 +18,9 @@ struct UnspoolApp: App {
                 Button("Check for Updates…") { AppModel.shared.checkForUpdates(userInitiated: true) }
             }
             CommandGroup(replacing: .newItem) {
-                Button("Open…") { AppModel.shared.chooseFolder() }
+                Button("Open…") {
+                    if AppModel.shared.selectedTab == .tracks { TracksModel.shared.choose() } else { AppModel.shared.chooseFolder() }
+                }
                     .keyboardShortcut("o")
             }
             CommandGroup(replacing: .help) {
@@ -46,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let model = MainActor.assumeIsolated { AppModel.shared }
-        let converting = MainActor.assumeIsolated { model.isConverting }
+        let converting = MainActor.assumeIsolated { model.isConverting || TracksModel.shared.isSaving }
         guard converting else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "Stop converting and quit?"
@@ -54,7 +56,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Keep Converting")
         if alert.runModal() == .alertFirstButtonReturn {
-            MainActor.assumeIsolated { model.cancel() }
+            MainActor.assumeIsolated {
+                model.cancel()
+                TracksModel.shared.cancel()
+            }
             return .terminateNow
         }
         return .terminateCancel

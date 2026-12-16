@@ -15,6 +15,9 @@ struct ContentView: View {
             SubtitlesTab()
                 .tabItem { Label("Subtitles", systemImage: "captions.bubble") }
                 .tag(AppTab.subtitles)
+            TracksTab()
+                .tabItem { Label("Tracks", systemImage: "slider.horizontal.3") }
+                .tag(AppTab.tracks)
         }
         .overlay(alignment: .top) {
             if model.tools == nil {
