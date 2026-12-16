@@ -312,7 +312,7 @@ public struct TrackEditor {
 }
 
 /// Language names for MKV/ISO 639 codes.
-public enum Languages {
+extension Languages {
     /// MKV commonly uses ISO 639-2/B codes, which macOS doesn't name; map them to 639-2/T.
     static let bibliographic: [String: String] = [
         "fre": "fra", "ger": "deu", "chi": "zho", "dut": "nld", "cze": "ces", "gre": "ell", "per": "fas",
