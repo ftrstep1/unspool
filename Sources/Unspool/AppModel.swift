@@ -28,7 +28,7 @@ enum UpdateState: Equatable {
     case failed(String)
 }
 
-enum AppTab: Hashable { case convert, subtitles }
+enum AppTab: Hashable { case convert, subtitles, tracks }
 
 /// An ordinary video file queued in the Convert tab.
 struct FileItem: Identifiable, Equatable {
@@ -134,6 +134,10 @@ final class AppModel {
 
     /// Drops and Open: a folder is treated as a DVD, video files are queued for conversion.
     func open(_ urls: [URL]) {
+        if selectedTab == .tracks, urls.contains(where: TrackEditor.isMKV) {
+            TracksModel.shared.open(urls)
+            return
+        }
         guard !isConverting else { return }
         // Blu-ray / AVCHD folders (BDMV), checked before anything else since their clips are .m2ts videos.
         if let root = urls.lazy.compactMap({ self.bluRayRoot($0) }).first {

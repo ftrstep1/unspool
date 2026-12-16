@@ -163,4 +163,67 @@ final class UnspoolCoreTests: XCTestCase {
         XCTAssertFalse(mp4.contains("0:2"), "picture subtitles can't go in MP4")
         XCTAssertTrue(mp4.contains("language=eng"))
     }
+
+    func testTrackFileParsing() throws {
+        let json = """
+        {"streams":[
+          {"index":0,"codec_name":"hevc","codec_type":"video","width":3840,"height":2160,"disposition":{"default":1,"attached_pic":0}},
+          {"index":1,"codec_name":"truehd","codec_type":"audio","profile":"Dolby TrueHD + Dolby Atmos","channels":8,"tags":{"language":"eng"},"disposition":{"default":1}},
+          {"index":2,"codec_name":"ac3","codec_type":"audio","channels":6,"tags":{"LANGUAGE":"fre","title":""},"disposition":{"default":0}},
+          {"index":3,"codec_name":"ac3","codec_type":"audio","channels":2,"tags":{"language":"eng","title":"Commentary"},"disposition":{"comment":1}},
+          {"index":4,"codec_name":"hdmv_pgs_subtitle","codec_type":"subtitle","tags":{"language":"eng"},"disposition":{"forced":1}},
+          {"index":5,"codec_name":"subrip","codec_type":"subtitle","tags":{"language":"ger"},"disposition":{"hearing_impaired":1}},
+          {"index":6,"codec_name":"ttf","codec_type":"attachment","tags":{"filename":"font.ttf"}}
+        ],"format":{"duration":"7200.5","size":"1234567"}}
+        """
+        let file = try TrackEditor.parse(Data(json.utf8), url: URL(fileURLWithPath: "/tmp/m.mkv"))
+        XCTAssertEqual(file.audio.map(\.index), [1, 2, 3])
+        XCTAssertEqual(file.subtitles.map(\.index), [4, 5])
+        XCTAssertEqual(file.attachments.map(\.index), [6])
+        XCTAssertEqual(file.audio[1].language, "fre", "upper-case tag names are read")
+        XCTAssertNil(file.audio[1].title, "empty titles are ignored")
+        XCTAssertEqual(file.audio[0].formatDescription, "Dolby TrueHD Atmos 7.1")
+        XCTAssertEqual(file.audio[1].formatDescription, "Dolby Digital 5.1")
+        XCTAssertEqual(file.audio[2].flags, ["Commentary"])
+        XCTAssertEqual(file.subtitles[0].flags, ["Forced"])
+        XCTAssertEqual(file.subtitles[0].formatDescription, "PGS (picture)")
+        XCTAssertEqual(file.subtitles[1].flags, ["SDH"])
+        XCTAssertEqual(file.video[0].formatDescription, "HEVC 3840×2160")
+        XCTAssertEqual(file.size, 1234567)
+        let all = TrackSelection(keepingEverythingIn: file)
+        XCTAssertEqual(all.keep, [1, 2, 3, 4, 5])
+        XCTAssertEqual(all.defaultAudio, 1)
+        XCTAssertNil(all.defaultSubtitle)
+    }
+
+    func testLanguageNames() {
+        XCTAssertEqual(Languages.name("eng"), "English")
+        XCTAssertEqual(Languages.name("fre"), "French")
+        XCTAssertEqual(Languages.name("ger"), "German")
+        XCTAssertEqual(Languages.name("fra"), "French")
+        XCTAssertEqual(Languages.name("ja"), "Japanese")
+        XCTAssertEqual(Languages.name("und"), "Unknown language")
+        XCTAssertEqual(Languages.name(nil), "Unknown language")
+    }
+
+    func testTrackRemovalArguments() {
+        var file = TrackFile(url: URL(fileURLWithPath: "/tmp/m.mkv"), duration: 10, size: 1, tracks: [])
+        func track(_ i: Int, _ type: String, _ lang: String?, default d: Bool = false, forced: Bool = false) -> Track {
+            var t = Track(index: i, type: type, codec: "x")
+            t.language = lang; t.isDefault = d; t.isForced = forced
+            return t
+        }
+        file.tracks = [track(0, "video", nil), track(1, "audio", "eng", default: true), track(2, "audio", "fre"),
+                       track(3, "subtitle", "eng"), track(4, "subtitle", "fre", forced: true), track(5, "attachment", nil)]
+        // Drop English audio (the default) and English subtitles.
+        let sel = TrackSelection(keep: [2, 4], defaultAudio: 1, defaultSubtitle: nil)
+        let a = TrackEditor.arguments(file, selection: sel, output: URL(fileURLWithPath: "/tmp/o.mkv"))
+        let maps = a.indices.filter { a[$0] == "-map" }.map { a[$0 + 1] }
+        XCTAssertEqual(maps, ["0:0", "0:2", "0:4", "0:5"], "video, kept tracks and attachments, in order")
+        XCTAssertEqual(a[a.firstIndex(of: "-c")! + 1], "copy")
+        XCTAssertEqual(a[a.firstIndex(of: "-disposition:a:0")! + 1], "default", "first kept audio becomes the default")
+        XCTAssertEqual(a[a.firstIndex(of: "-disposition:s:0")! + 1], "forced", "forced flag kept, not shown by default")
+        XCTAssertFalse(a.contains("-disposition:a:1"))
+        XCTAssertEqual(a[a.firstIndex(of: "-default_mode")! + 1], "passthrough")
+    }
 }
