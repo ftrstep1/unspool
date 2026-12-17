@@ -2,11 +2,12 @@
 
 # Unspool
 
-A small personal Mac app with three tabs:
+A small personal Mac app with four tabs:
 
 - **Convert**: turns a DVD's `VIDEO_TS` folder, an unencrypted Blu-ray/AVCHD `BDMV` folder (e.g. a MakeMKV backup), or old video files (AVI, MPG, WMV, MOV, FLV…), into a modern MKV or MP4.
 - **Subtitles**: makes English subtitles for any video, whatever language is spoken, entirely on your Mac.
 - **Tracks**: removes audio languages and subtitles you don't need from an MKV.
+- **Merge**: joins several videos (MP4, MKV, AVI, MOV…), one after another, into a single MKV.
 
 ## Convert
 
@@ -38,6 +39,13 @@ Drop an MKV on the Tracks tab. Every audio and subtitle track is listed with its
 - Choose which audio track **plays first** and which subtitles (if any) are **shown automatically**. If you remove the default audio track, the first one left becomes the default.
 - **Save Copy** writes `Movie (edited).mkv` next to the original. Or tick **Replace the original**: the new file takes the original's name and the original goes to the Trash.
 - Nothing is re-encoded, so saving takes about as long as copying the file and the quality is identical. It needs free space for one more copy of the file.
+
+## Merge
+
+Drop two or more videos (or a folder of them) on the Merge tab. Drag them into order, or use **Sort by Name**, then **Merge…** and pick where to save the MKV. Each video becomes a chapter named after its file.
+
+- If the videos all have the same format (same picture size, video and audio settings, as with clips from one camera), they're **joined without re-encoding**: quick, and the quality is identical. Subtitles are kept when every video has the same subtitle tracks. It needs free space for about two copies of the videos while it works.
+- If they differ, they're **re-encoded to match**: H.264 at the size of the largest video (smaller ones are centred on black bars), AAC sound (silence for videos without any), phone videos filmed upright turned the right way. Choose the quality, or the faster Apple hardware encoder. Only the main audio track of each video is kept, and subtitles are left out.
 
 ## Install
 
@@ -87,6 +95,8 @@ $CLI ~/Movies/Wedding/VIDEO_TS --title 3 Speech.mp4 --hevc --quality high
 ```
 
 Tracks: `$CLI --tracks Movie.mkv` lists the tracks with their numbers; `$CLI --tracks Movie.mkv --keep 1,3,5 [--default-audio 1] [--default-sub 5|none] Out.mkv` keeps only those audio/subtitle tracks.
+
+Merge: `$CLI --merge One.mp4 Two.mkv Three.avi Out.mkv [--reencode] [--hw] [--quality high|balanced|small]` joins the videos in that order.
 
 Options: `--main`, `--title N`, `--diagnostics` (print the diagnostics report), `--hevc`, `--hw` (hardware encoder), `--no-subs`, `--quality high|balanced|small`, `--deinterlace auto|always|off`. The output's extension (`.mkv` or `.mp4`) picks the format.
 

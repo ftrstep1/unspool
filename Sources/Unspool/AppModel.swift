@@ -28,7 +28,7 @@ enum UpdateState: Equatable {
     case failed(String)
 }
 
-enum AppTab: Hashable { case convert, subtitles, tracks }
+enum AppTab: Hashable { case convert, subtitles, tracks, merge }
 
 /// An ordinary video file queued in the Convert tab.
 struct FileItem: Identifiable, Equatable {
@@ -136,6 +136,10 @@ final class AppModel {
     func open(_ urls: [URL]) {
         if selectedTab == .tracks, urls.contains(where: TrackEditor.isMKV) {
             TracksModel.shared.open(urls)
+            return
+        }
+        if selectedTab == .merge {
+            MergeModel.shared.add(urls)
             return
         }
         guard !isConverting else { return }

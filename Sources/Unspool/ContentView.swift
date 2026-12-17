@@ -18,6 +18,9 @@ struct ContentView: View {
             TracksTab()
                 .tabItem { Label("Tracks", systemImage: "slider.horizontal.3") }
                 .tag(AppTab.tracks)
+            MergeTab()
+                .tabItem { Label("Merge", systemImage: "rectangle.stack.badge.plus") }
+                .tag(AppTab.merge)
         }
         .overlay(alignment: .top) {
             if model.tools == nil {
