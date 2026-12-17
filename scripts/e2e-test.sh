@@ -91,6 +91,34 @@ check "$WORK/tracks-fr.mkv" "-show_entries stream_disposition=default,forced -se
 cmp -s "$WORK/tracks.mkv" "$WORK/tracks-fr.mkv" && { echo "FAIL: output identical to input"; exit 1; }
 echo "ok   original left untouched: $(test -f "$WORK/tracks.mkv" && echo yes)"
 
+echo "==> Merge: matching videos (an MP4 and an MKV) are joined without re-encoding"
+"$BIN/ffmpeg" -hide_banner -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25:duration=4 \
+  -f lavfi -i sine=frequency=500:duration=4 -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 48000 "$WORK/clip1.mp4"
+"$BIN/ffmpeg" -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=25:duration=3 \
+  -f lavfi -i sine=frequency=700:duration=3 -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 48000 \
+  -metadata:s:a:0 language=eng "$WORK/clip2.mkv"
+"$BIN/unspool-cli" --merge "$WORK/clip1.mp4" "$WORK/clip2.mkv" "$WORK/joined.mkv" | tee "$WORK/merge.txt"
+grep -q "Joined →" "$WORK/merge.txt" || { echo "FAIL: matching videos were re-encoded"; exit 1; }
+check "$WORK/joined.mkv" "-show_entries stream=codec_name" "h264 aac"
+check "$WORK/joined.mkv" "-show_entries chapter_tags=title" "clip1 clip2"
+dur="$("$BIN/ffprobe" -v error -show_entries format=duration -of csv=p=0 "$WORK/joined.mkv")"
+awk -v d="$dur" 'BEGIN { exit !(d > 6.8 && d < 7.3) }' || { echo "FAIL: joined.mkv duration $dur"; exit 1; }
+echo "ok   joined.mkv duration $dur"
+frames="$("$BIN/ffprobe" -v error -count_frames -select_streams v -show_entries stream=nb_read_frames -of csv=p=0 "$WORK/joined.mkv")"
+[[ "$frames" == "175" ]] || { echo "FAIL: joined.mkv has $frames frames, expected 175"; exit 1; }
+echo "ok   every frame of both videos is there"
+
+echo "==> Merge: different videos (old AVI, MP4, silent 720p MKV) are re-encoded to match"
+"$BIN/ffmpeg" -hide_banner -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=30:duration=3 -c:v libx264 "$WORK/silent.mkv"
+"$BIN/unspool-cli" --merge "$WORK/old.avi" "$WORK/clip1.mp4" "$WORK/silent.mkv" "$WORK/mixed.mkv" --quality small | tee "$WORK/merge2.txt"
+grep -q "Re-encoded →" "$WORK/merge2.txt" || { echo "FAIL: mixed videos weren't re-encoded"; exit 1; }
+check "$WORK/mixed.mkv" "-show_entries stream=codec_name" "h264 aac"
+check "$WORK/mixed.mkv" "-show_entries stream=width,height -select_streams v" "1280,720"
+check "$WORK/mixed.mkv" "-show_entries chapter_tags=title" "old clip1 silent"
+dur="$("$BIN/ffprobe" -v error -show_entries format=duration -of csv=p=0 "$WORK/mixed.mkv")"
+awk -v d="$dur" 'BEGIN { exit !(d > 14.7 && d < 15.4) }' || { echo "FAIL: mixed.mkv duration $dur"; exit 1; }
+echo "ok   mixed.mkv duration $dur"
+
 echo "==> Quarantined ffmpeg + diagnostics report"
 for t in ffmpeg ffprobe; do xattr -w com.apple.quarantine "0081;00000000;Safari;" "$BIN/$t"; done
 "$BIN/unspool-cli" "$DVD" --title 2 "$WORK/q.mkv" --diagnostics > "$WORK/report.txt"

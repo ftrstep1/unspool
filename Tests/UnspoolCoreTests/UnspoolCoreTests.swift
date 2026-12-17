@@ -226,4 +226,105 @@ final class UnspoolCoreTests: XCTestCase {
         XCTAssertFalse(a.contains("-disposition:a:1"))
         XCTAssertEqual(a[a.firstIndex(of: "-default_mode")! + 1], "passthrough")
     }
+
+    // MARK: Merge
+
+    func clip(_ name: String, codec: String = "h264", w: Int = 1920, h: Int = 1080, extradata: String = "CRC32:aa",
+              audio: [(String, Int)] = [("aac", 2)], subs: [String] = [], duration: Double = 10) -> MergeClip {
+        var v = MergeClip.Video(index: 0, codec: codec, width: w, height: h)
+        v.pixelFormat = "yuv420p"
+        v.frameRate = "25/1"
+        v.extradata = extradata
+        let a = audio.enumerated().map { i, x in
+            var t = MergeClip.Audio(index: i + 1, codec: x.0)
+            t.sampleRate = 48000
+            t.channels = x.1
+            return t
+        }
+        let s = subs.enumerated().map { MergeClip.Subtitle(index: audio.count + 1 + $0.offset, codec: $0.element) }
+        return MergeClip(url: URL(fileURLWithPath: "/tmp/\(name)"), duration: duration, size: 1000, video: v, audio: a, subtitles: s)
+    }
+
+    func testMergeClipParsing() throws {
+        let json = """
+        {"streams":[
+          {"index":0,"codec_name":"mjpeg","codec_type":"video","width":300,"height":300,"disposition":{"attached_pic":1}},
+          {"index":1,"codec_name":"h264","codec_type":"video","width":1920,"height":1080,"pix_fmt":"yuv420p","sample_aspect_ratio":"1:1",
+           "avg_frame_rate":"30000/1001","extradata_hash":"CRC32:12","side_data_list":[{"rotation":-90}],"disposition":{"attached_pic":0}},
+          {"index":2,"codec_name":"aac","codec_type":"audio","sample_rate":"48000","channels":2,"tags":{"language":"eng"},"disposition":{"default":1}},
+          {"index":3,"codec_name":"mov_text","codec_type":"subtitle","tags":{"language":"eng"}}
+        ],"format":{"duration":"12.5","size":"999"}}
+        """
+        let c = try VideoMerger.parse(Data(json.utf8), url: URL(fileURLWithPath: "/tmp/phone.mov"))
+        XCTAssertEqual(c.video?.index, 1, "cover pictures are skipped")
+        XCTAssertEqual(c.video?.rotation, 270)
+        XCTAssertEqual(c.video?.displaySize.width, 1080)
+        XCTAssertEqual(c.video?.displaySize.height, 1920)
+        XCTAssertEqual(c.video?.frameRate, "30000/1001")
+        XCTAssertEqual(c.mainAudio?.language, "eng")
+        XCTAssertEqual(c.subtitles.map(\.codec), ["mov_text"])
+        XCTAssertEqual(c.duration, 12.5)
+
+        let dvd = """
+        {"streams":[{"index":0,"codec_name":"mpeg2video","codec_type":"video","width":720,"height":480,"sample_aspect_ratio":"32:27"}],"format":{}}
+        """
+        let d = try VideoMerger.parse(Data(dvd.utf8), url: URL(fileURLWithPath: "/tmp/dvd.vob"))
+        XCTAssertEqual(d.video?.displaySize.width, 853)
+        XCTAssertTrue(d.audio.isEmpty)
+
+        let audioOnly = """
+        {"streams":[{"index":0,"codec_name":"mp3","codec_type":"audio","channels":2}],"format":{}}
+        """
+        XCTAssertThrowsError(try VideoMerger.parse(Data(audioOnly.utf8), url: URL(fileURLWithPath: "/tmp/song.mp4")))
+    }
+
+    func testMergePlan() {
+        // Same format: joined as-is, subtitles kept when every file has the same ones.
+        var plan = VideoMerger.plan([clip("a.mp4", subs: ["mov_text"]), clip("b.mkv", subs: ["subrip"])])
+        XCTAssertNil(plan.reencodeReason)
+        XCTAssertTrue(plan.keepsSubtitles)
+        plan = VideoMerger.plan([clip("a.mp4", subs: ["subrip"]), clip("b.mp4")])
+        XCTAssertNil(plan.reencodeReason)
+        XCTAssertFalse(plan.keepsSubtitles)
+
+        // Anything different means re-encoding, sized to the biggest picture.
+        plan = VideoMerger.plan([clip("a.mp4", w: 1280, h: 720), clip("b.mp4")])
+        XCTAssertNotNil(plan.reencodeReason)
+        XCTAssertEqual(plan.width, 1920)
+        XCTAssertEqual(plan.frameRate, "25/1")
+        XCTAssertNotNil(VideoMerger.plan([clip("a.avi", codec: "mpeg4"), clip("b.mp4")]).reencodeReason)
+        XCTAssertNotNil(VideoMerger.plan([clip("a.mp4", extradata: "CRC32:bb"), clip("b.mp4")]).reencodeReason)
+        XCTAssertNotNil(VideoMerger.plan([clip("a.mp4", audio: []), clip("b.mp4")]).reencodeReason)
+        XCTAssertNotNil(VideoMerger.plan([clip("a.mp4", audio: [("ac3", 6)]), clip("b.mp4")]).reencodeReason)
+        var rotated = clip("phone.mov")
+        rotated.video?.rotation = 90
+        XCTAssertNotNil(VideoMerger.plan([rotated, clip("b.mov")]).reencodeReason)
+
+        XCTAssertTrue(VideoMerger.plan([clip("a.mkv", audio: [("ac3", 6)]), clip("b.mkv", audio: [("dts", 6)])]).surround)
+        XCTAssertFalse(VideoMerger.plan([clip("a.mkv", audio: [("ac3", 6)]), clip("b.mkv", audio: [])]).surround)
+    }
+
+    func testMergeArguments() {
+        let out = URL(fileURLWithPath: "/tmp/out.mkv"), meta = URL(fileURLWithPath: "/tmp/meta.txt")
+        let small = clip("small.avi", codec: "mpeg4", w: 640, h: 480, audio: [])
+        let big = clip("big.mp4")
+        let plan = VideoMerger.plan([small, big])
+        let a = VideoMerger.reencodeArguments([small, big], plan: plan, quality: .balanced, hardwareEncoder: false, metadata: meta, output: out)
+        let graph = a[a.firstIndex(of: "-filter_complex")! + 1]
+        XCTAssertTrue(graph.contains("[0:0]bwdif=mode=send_frame:deint=interlaced,scale=1440:1080,setsar=1,pad=1920:1080"), graph)
+        XCTAssertTrue(graph.contains("anullsrc=r=48000:cl=stereo,atrim=duration=10.000"), "silence for the file without sound")
+        XCTAssertTrue(graph.contains("[1:1]aresample=48000"))
+        XCTAssertTrue(graph.hasSuffix("[v0][a0][v1][a1]concat=n=2:v=1:a=1[vout][aout]"), graph)
+        XCTAssertEqual(a[a.firstIndex(of: "-map_chapters")! + 1], "2")
+        XCTAssertEqual(a[a.firstIndex(of: "-c:v")! + 1], "libx264")
+
+        let remux = VideoMerger.remuxArguments(small, keepSubtitles: false, output: out)
+        XCTAssertEqual(remux[remux.firstIndex(of: "-bsf:v")! + 1], "mpeg4_unpack_bframes")
+        let withSubs = VideoMerger.remuxArguments(clip("a.mp4", subs: ["mov_text"]), keepSubtitles: true, output: out)
+        XCTAssertEqual(withSubs[withSubs.firstIndex(of: "-c:s:0")! + 1], "srt")
+
+        let chapters = VideoMerger.chapterMetadata([clip("Part 1; intro.mp4"), clip("b.mp4")], durations: [10, 5.5], title: "Trip")
+        XCTAssertTrue(chapters.contains("title=Part 1\\; intro\n"), chapters)
+        XCTAssertTrue(chapters.contains("START=10000\nEND=15500\n"), chapters)
+    }
 }

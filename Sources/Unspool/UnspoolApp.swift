@@ -19,7 +19,11 @@ struct UnspoolApp: App {
             }
             CommandGroup(replacing: .newItem) {
                 Button("Open…") {
-                    if AppModel.shared.selectedTab == .tracks { TracksModel.shared.choose() } else { AppModel.shared.chooseFolder() }
+                    switch AppModel.shared.selectedTab {
+                    case .tracks: TracksModel.shared.choose()
+                    case .merge: MergeModel.shared.choose()
+                    default: AppModel.shared.chooseFolder()
+                    }
                 }
                     .keyboardShortcut("o")
             }
@@ -48,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let model = MainActor.assumeIsolated { AppModel.shared }
-        let converting = MainActor.assumeIsolated { model.isConverting || TracksModel.shared.isSaving }
+        let converting = MainActor.assumeIsolated { model.isConverting || TracksModel.shared.isSaving || MergeModel.shared.isMerging }
         guard converting else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "Stop converting and quit?"
@@ -59,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 model.cancel()
                 TracksModel.shared.cancel()
+                MergeModel.shared.cancel()
             }
             return .terminateNow
         }

@@ -119,6 +119,51 @@ if args.first == "--tracks" {
     }
 }
 
+// unspool-cli --merge <video> <video> [...] <out.mkv> [--reencode] [--hw] [--quality high|balanced|small]
+if args.first == "--merge" {
+    args.removeFirst()
+    let usage = "usage: unspool-cli --merge <video> <video> [...] <out.mkv> [--reencode] [--hw] [--quality high|balanced|small]"
+    var files: [String] = []
+    var force = false, hw = false
+    var quality = Quality.balanced
+    var j = 0
+    while j < args.count {
+        switch args[j] {
+        case "--reencode": force = true
+        case "--hw": hw = true
+        case "--quality":
+            j += 1
+            guard j < args.count, let q = Quality(rawValue: args[j]) else { fail(usage) }
+            quality = q
+        default:
+            if args[j].hasPrefix("-") { fail("unknown option \(args[j])\n\(usage)") }
+            files.append(args[j])
+        }
+        j += 1
+    }
+    guard files.count >= 3, let out = files.popLast(), out.lowercased().hasSuffix(".mkv") else { fail(usage) }
+    guard let tools = FFmpegTools.locate() else { fail("ffmpeg not found") }
+    let merger = VideoMerger(tools: tools)
+    var clips: [MergeClip] = []
+    for f in files {
+        do {
+            let clip = try await merger.probe(URL(fileURLWithPath: f))
+            print("  \(clip.url.lastPathComponent): \(String(format: "%.1f", clip.duration)) s · \(clip.summary)")
+            clips.append(clip)
+        } catch { fail("couldn’t read \(f): \(error.localizedDescription)") }
+    }
+    let plan = VideoMerger.plan(clips)
+    print(force ? "Re-encoding (requested)." : plan.reencodeReason.map { "Re-encoding: \($0)" } ?? "Joining without re-encoding.")
+    do {
+        let result = try await merger.merge(clips, to: URL(fileURLWithPath: out), quality: quality, hardwareEncoder: hw,
+                                            forceReencode: force) { p in
+            print(String(format: "\r%5.1f%%", p * 100), terminator: ""); fflush(stdout)
+        }
+        print("\n\(result == .joined ? "Joined" : "Re-encoded") → \(out)")
+        exit(0)
+    } catch { fail("\nmerge failed: \(error.localizedDescription)") }
+}
+
 if args.first == "--download-models" {
     do {
         try await ModelStore.installAll { p in print(String(format: "\r%5.1f%%", p * 100), terminator: ""); fflush(stdout) }
